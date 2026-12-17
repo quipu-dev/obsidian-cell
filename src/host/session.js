@@ -35,8 +35,15 @@ function isSessionId(id) {
 }
 
 function titleOf(records) {
+  // 显式改名（session/title）优先于从第一条用户消息推出的标题
+  for (let i = records.length - 1; i >= 0; i -= 1) {
+    const record = records[i];
+    if (record.t === "session/title" && typeof record.title === "string" && record.title.trim() !== "") {
+      return record.title.trim();
+    }
+  }
   for (const record of records) {
-    if (record.t === "message/user" && typeof record.text === "string") {
+    if (record.t === "message/user" && typeof record.text === "string" && record.steer !== true) {
       const flat = record.text.replace(/\s+/g, " ").trim();
       if (flat !== "") return flat.length > 24 ? `${flat.slice(0, 24)}…` : flat;
     }
@@ -127,6 +134,12 @@ class SessionStore {
     const full = { seq: this.nextSeq(id), ts: nowIso(), ...record };
     fs.appendFileSync(this.fileOf(id), `${JSON.stringify(full)}\n`, "utf8");
     return full;
+  }
+
+  rename(id, title) {
+    const value = typeof title === "string" ? title.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+    if (value === "") throw new Error("标题不能为空");
+    return this.append(id, { t: "session/title", title: value });
   }
 
   delete(id) {

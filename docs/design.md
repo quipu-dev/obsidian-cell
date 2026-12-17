@@ -133,3 +133,57 @@
 - 自改页面：让 agent 给 `src/stage/App.js` 加“vault-cell 的页面 · src/ 下 .js 文件数”，
   它改 `stage/App.js` 与 `catalog/stage-page.md` → `apply` → 页面重挂后显示计数文本，shell 面板照常，`check-boundary.js` 通过。
 - 热替换重挂：改 `stage/App.js` 后 `apply`，`views=2`，两视图都用新模块重挂，`<style>` 仍是 3 份（tokens / shell / stage）。
+
+## 5. 对标主仓补齐的特性
+
+第一档（形态完整性与运维）：
+
+- **新建 / 检查 / 脱离工具**（`tools/`）：
+  - `cell-new.js`：从模板 cell 复制闭包（跳过 `.git`、记忆、`config.json`）→ 铸新 cell UUID 与 `pluginId = softlet-<id 前 8 位>` →
+    改 `manifest.json` / `agent.json` / `main.js` 的 `PLUGIN_ID` → 替换文档与 stage 展示名里的旧身份 →
+    `git init` 基线提交 → 契约检查 →（`--vault`）安装进 `.obsidian/plugins/`（默认相对符号链接，`--copy` 复制目录）
+    并确保 vault 的 `.gitignore` 有 `.softlet/`。
+  - `cell-check.js`：必需文件、身份一致（`manifest.id == softlet-<agent.id 前 8 位>`、`main.js` 的 `PLUGIN_ID`）、
+    所有 JS 语法（`vm.Script`）、stage/shell 边界、catalog description；`--live` 经 CDP 验证插件已加载、
+    `loadError` 为空、cell 就绪、打开视图数。
+  - `cell-detach.js`：把 cell 复制成新 vault 的插件目录（保留同一身份、不带记忆），校验契约并确认文本里
+    不再出现源路径，证明脱离源位置能活。
+  - `smoke.js`：无 Obsidian 的离线冒烟（本地 stub `/chat/completions` 服务器 + 临时 cell 副本 + 环境变量
+    指向临时 `SOFTLET_CONFIG_HOME`）：真实回合调用 `ls` 工具、回合中插话送达、崩溃未闭合回合续跑、
+    停止后手动继续——五项断言。
+- **插话（steer）**：`Cell.steer(text)` 在回合运行中追加 `message/user {steer:true}`，下一轮请求前清空队列并把
+  它的 `seq` 写进 `turn/request.seqs`；投影时包成 `<softlet:interjection>`；`viewModel.pendingSteerSeqs`
+  标出还没被任何请求读到的插话，界面标「插话 · 等待模型读到」。
+- **停止与继续**：停止仍是 `turn/end interrupted user`；新增 `Cell.continueTurn()`（仅 `user`/`error` 两种中断）
+  写 `turn/resume mode:"manual"` 续跑同一回合，界面在无回合且可继续时显示「继续」按钮。
+- **会话管理**：`session/title` 记录支持改名；`deleteSession(id)` 删除单个（删当前会话时切到别的或新建）；
+  会话 tab 行内「改名」（输入框 + Enter/Esc）与「删除」（`ctx.confirm`）。
+- **模型设置可写**：`config.js` 增加 `catalogForUi` / `writeCellModelPin` / `clearCellModelPin` /
+  `writeMachineSettings`；设置 tab 的模型表单可在「本 cell 固定」（写 `config.json` 完整 pin）与
+  「跟随机器默认」之间切换，也可把选择写为机器默认；保存后 `Cell.refreshConfig()` 重读并通知界面。
+  另显示最近用量（`message/assistant.usage`）与上下文窗口。
+- **启动层变化提示**：`main.js` 摘要另存 `bootHash`；`prepareApply` 发现它变了就带 `bootChanged: true`，
+  `apply` 工具与命令都提示「热替换只换 src/，启动层需重新启用插件」。
+- **代级快照与回滚**：每次成功加载/热替换把生效的 `src/` 快照到 `dataDir/generations/<n>/`（保留最近 3 代）；
+  命令「回滚到上一代源码」与设置按钮调用 `rollback()`（用户动作，不是模型工具）：用更早一代覆盖 `src/` 并走正常
+  热替换。`generationInfo()` 报告当前代与保留代，设置页显示并据此禁用按钮。
+
+仍然不搬的：HTTP 端口与 `/api/*`、SSE、`/api/restart`、`/health`/契约接口、`dist/` 构建、
+`start.js` 启动器、主题状态机、页面刷新提示、多实例端口管理——宿主（Obsidian）或现有适配层已承担。
+
+验证（真实 Obsidian + 离线）：
+
+- `node tools/cell-check.js` 通过；`node tools/cell-check.js --live` 连测试实例通过（插件已加载、cell 就绪、视图 2）。
+- `node tools/smoke.js` 五项通过。
+- 插话（真模型）：回合中 `steer("插话…")` → 运行中 `pendingSteerSeqs` 出现过 → 该 `seq` 出现在某条
+  `turn/request.seqs` → 模型最终回复包含「收到插话」；记录流里出现「插话」标签。
+- 会话：DOM 里「改名」输入框改标题生效（`session/title`），「删除」删除指定会话。
+- 模型设置：设置 tab 切到「本 cell 固定」保存 → `profileSource` 变 `cell`；切回「跟随机器默认」保存 →
+  变 `machine`，`config.json` 只剩 `{}`。
+- 回滚：给 `stage/App.js` 加注释 → `apply`（代号 3）→ `rollback()` 回到代号 2 的源码（注释消失）并产出代号 4，
+  随后 `apply` 返回 `unchanged`。
+- `bootChanged`：临时改 `main.js` → `prepareApply().bootChanged === true`，改回后 `false`（且 `unchanged`）。
+- `cell-new` + `cell-detach`：在临时目录铸出 `demo-cell`（新 UUID 与 plugin id，装进临时 vault 的符号链接），
+  契约检查通过；`cell-detach` 复制到另一临时 vault，契约通过且无源路径引用。
+- 两个 cell 都移植了同一份改动（第二个 cell 用相同的 plugin id/名称替换），都通过 `cell-check`、`smoke`、
+  `check-boundary` 并在 Obsidian 中加载运行。

@@ -74,6 +74,7 @@ class Cell {
     this.abortController = null;
     this.live = null;
     this.turnId = null;
+    this.pendingSteer = [];
     this.sessionId = this.loadCurrentSession();
     this.resolution = config.resolveProfile(this.cellDir);
     this.credential = config.resolveCredential(this.resolution.profile);
@@ -222,7 +223,10 @@ class Cell {
       if (record.t === "message/context") {
         messages.push({ role: "user", content: record.text });
       } else if (record.t === "message/user") {
-        messages.push({ role: "user", content: record.text });
+        const content = record.steer === true
+          ? `<softlet:interjection>\n${record.text}\n</softlet:interjection>`
+          : record.text;
+        messages.push({ role: "user", content });
       } else if (record.t === "message/notice") {
         messages.push({ role: "user", content: record.text.includes("<softlet:") ? record.text : `【运行时通知】${record.text}` });
       } else if (record.t === "message/assistant") {
@@ -260,6 +264,34 @@ class Cell {
     return true;
   }
 
+  /** 回合进行中补充一句：写进日志，排在模型下一次请求前送达（包成 interjection 块）。 */
+  steer(text) {
+    if (!this.running) return { ok: false, error: "没有运行中的回合" };
+    const value = typeof text === "string" ? text : "";
+    if (value.trim() === "") return { ok: false, error: "消息不能为空" };
+    const record = this.sessions.append(this.sessionId, { t: "message/user", text: value, steer: true });
+    this.pendingSteer.push(record);
+    this.emit({ type: "record", record });
+    return { ok: true };
+  }
+
+  /** 用户停止或出错中断的回合可以手动继续：不重发 prompt，只续跑同一回合。 */
+  continueTurn() {
+    if (this.running || this.disposed) return false;
+    const records = this.records();
+    const boundary = lastTurnBoundary(records);
+    if (!boundary || boundary.type !== "ended") return false;
+    if (boundary.record.status !== "interrupted") return false;
+    const reason = boundary.record.reason;
+    if (reason !== "user" && reason !== "error") return false;
+    const turnId = boundary.record.turnId;
+    this.appendUnmatchedToolResults(records, turnId, "结果未知：回合被中断（用户停止/出错）");
+    this.appendNotice("继续上一回合。");
+    this.sessions.append(this.sessionId, { t: "turn/resume", turnId, mode: "manual", reason });
+    void this.runTurn({ resume: true, turnId, reason });
+    return true;
+  }
+
   async runTurn(options = {}) {
     if (this.running || this.disposed) return;
     this.running = true;
@@ -284,8 +316,10 @@ class Cell {
       for (;;) {
         if (this.disposed) break;
         this.ensureContext();
+        const steerSeqs = this.pendingSteer.map((record) => record.seq);
+        this.pendingSteer = [];
         const messages = this.buildMessages();
-        this.sessions.append(this.sessionId, { t: "turn/request", turnId, seqs: [] });
+        this.sessions.append(this.sessionId, { t: "turn/request", turnId, seqs: steerSeqs });
         this.live = { text: "", reasoning: "", toolCalls: [], activeTool: null };
         this.emit({ type: "turn", running: true, turnId, live: this.live });
 
@@ -320,6 +354,7 @@ class Cell {
 
         if (result.toolCalls.length === 0) {
           this.sessions.append(this.sessionId, { t: "turn/end", turnId, status: "done" });
+          this.pendingSteer = [];
           this.running = false;
           this.emit({ type: "turn", running: false });
           return;
@@ -359,6 +394,7 @@ class Cell {
         if (handoff) {
           // 交接：写出回合终点，再让适配层换上新模块；新 Cell 的 init 会看到它并续跑。
           this.sessions.append(this.sessionId, { t: "turn/end", turnId, status: "interrupted", reason: "reload" });
+          this.pendingSteer = [];
           this.running = false;
           this.emit({ type: "turn", running: false });
           try {
@@ -389,6 +425,7 @@ class Cell {
         this.appendNotice(`本轮失败：${message}`);
         this.sessions.append(this.sessionId, { t: "turn/end", turnId, status: "interrupted", reason: "error" });
       }
+      this.pendingSteer = [];
       this.running = false;
       this.emit({ type: "turn", running: false });
     }
@@ -416,6 +453,44 @@ class Cell {
     this.ensureContext();
     this.emit({ type: "reset" });
     return true;
+  }
+
+  renameSession(id, title) {
+    if (!isSessionId(id) || !this.sessions.exists(id)) return false;
+    try {
+      this.sessions.rename(id, title);
+    } catch {
+      return false;
+    }
+    this.emit({ type: "reset" });
+    return true;
+  }
+
+  deleteSession(id) {
+    if (this.running) return false;
+    if (!isSessionId(id) || !this.sessions.exists(id)) return false;
+    const remaining = this.sessions.list().filter((entry) => entry.id !== id);
+    this.sessions.delete(id);
+    if (this.sessionId === id) {
+      if (remaining.length > 0) {
+        this.sessionId = remaining[0].id;
+      } else {
+        this.sessionId = this.sessions.create();
+        this.sessions.append(this.sessionId, { t: "session/prompt", text: this.systemPrompt });
+      }
+      this.saveCurrentSession(this.sessionId);
+      this.ensureContext();
+    }
+    this.emit({ type: "reset" });
+    return true;
+  }
+
+  /** 模型配置变了（pin 写入/清除、机器默认变化）：重读解析并通知界面。 */
+  refreshConfig() {
+    this.resolution = config.resolveProfile(this.cellDir);
+    this.credential = config.resolveCredential(this.resolution.profile);
+    this.emit({ type: "reset" });
+    return { profile: this.resolution.profile, source: this.resolution.source, error: this.resolution.error };
   }
 
   clearMemory() {
@@ -451,6 +526,26 @@ class Cell {
       ...entry,
       title: entry.id === this.sessionId ? (entry.title === "新会话" ? "新会话" : entry.title) : entry.title
     }));
+    const boundary = lastTurnBoundary(records);
+    const canContinue =
+      !this.running &&
+      boundary !== null &&
+      boundary.type === "ended" &&
+      boundary.record.status === "interrupted" &&
+      (boundary.record.reason === "user" || boundary.record.reason === "error");
+    const delivered = new Set();
+    for (const record of records) {
+      if (record.t === "turn/request" && Array.isArray(record.seqs)) {
+        for (const seq of record.seqs) delivered.add(seq);
+      }
+    }
+    const pendingSteerSeqs = records
+      .filter((record) => record.t === "message/user" && record.steer === true && !delivered.has(record.seq))
+      .map((record) => record.seq);
+    let lastUsage;
+    for (const record of records) {
+      if (record.t === "message/assistant" && record.usage) lastUsage = record.usage;
+    }
     return {
       env: this.env,
       profile: this.resolution.profile,
@@ -464,7 +559,11 @@ class Cell {
       running: this.running,
       turnId: this.turnId,
       live: this.live,
-      tools: this.tools.names
+      tools: this.tools.names,
+      canContinue,
+      pendingSteerSeqs,
+      lastUsage,
+      contextWindow: this.resolution.profile.contextWindow
     };
   }
 }

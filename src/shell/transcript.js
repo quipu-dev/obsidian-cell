@@ -62,6 +62,10 @@ function createTranscript({ obsidian, app, component, containerEl }) {
     for (const record of vm.records) {
       if (record.t === "message/user") {
         const row = el("div", "sc-row sc-user");
+        if (record.steer === true) {
+          const pending = Array.isArray(vm.pendingSteerSeqs) && vm.pendingSteerSeqs.includes(record.seq);
+          row.appendChild(el("div", "sc-steer-label", pending ? "插话 · 等待模型读到" : "插话"));
+        }
         row.appendChild(el("div", "sc-bubble sc-user-bubble", record.text));
         containerEl.appendChild(row);
       } else if (record.t === "message/notice") {

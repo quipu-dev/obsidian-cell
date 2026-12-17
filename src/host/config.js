@@ -242,4 +242,124 @@ function resolveCredential(profile) {
   return { status: "missing", name, message: `缺少密钥 ${name}（可写入 ${file}，或导出同名环境变量）` };
 }
 
-module.exports = { configHome, resolveProfile, resolveCredential, DEFAULT_PROFILE, readJson };
+// ---------- 模型设置的读取与写回（设置页用） ----------
+
+function writeJsonAtomic(file, value) {
+  const fs2 = require("fs");
+  const path2 = require("path");
+  fs2.mkdirSync(path2.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs2.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  fs2.renameSync(tmp, file);
+}
+
+function readCellConfigValue(cellDir) {
+  const read = readJson(path.join(cellDir, "config.json"));
+  return read.ok ? read.value : {};
+}
+
+function patchCellConfig(cellDir, patch) {
+  const next = patch({ ...readCellConfigValue(cellDir) });
+  writeJsonAtomic(path.join(cellDir, "config.json"), next);
+}
+
+function pickChoice(choice, catalog) {
+  const provider = catalog.providers.find((entry) => entry.id === choice.provider);
+  if (!provider) return { ok: false, errors: [`models.json 里没有 provider ${String(choice.provider)}`] };
+  const model = provider.models.find((entry) => entry.id === choice.model);
+  if (!model) return { ok: false, errors: [`provider ${provider.id} 里没有 model ${String(choice.model)}`] };
+  const level = choice.thinkingLevel === undefined ? "auto" : choice.thinkingLevel;
+  if (!LEVELS.includes(level)) return { ok: false, errors: ["thinkingLevel 必须是 auto/off/low/medium/high/max"] };
+  return { ok: true, profile: buildProfile(provider, model, level) };
+}
+
+/** 设置页要的目录与当前状态（provider/model 列表、机器默认、cell pin）。 */
+function catalogForUi({ cellDir }) {
+  const home = configHome();
+  const catalog = readCatalog(home);
+  const settingsRead = readSettings(home);
+  const cellConfig = readJson(path.join(cellDir, "config.json"));
+  const pinned = cellConfig.ok && cellConfig.value.model !== null && typeof cellConfig.value.model === "object" && !Array.isArray(cellConfig.value.model)
+    ? cellConfig.value.model
+    : null;
+  return {
+    home,
+    providers: catalog.providers.map((provider) => ({
+      id: provider.id,
+      name: provider.name || provider.id,
+      models: provider.models.map((model) => ({
+        id: model.id,
+        name: model.name || model.id,
+        reasoning: model.reasoning !== false
+      }))
+    })),
+    errors: catalog.errors,
+    machineDefault: settingsRead.settings
+      ? {
+          provider: settingsRead.settings.defaultProvider,
+          model: settingsRead.settings.defaultModel,
+          thinkingLevel: settingsRead.settings.defaultThinkingLevel || "auto"
+        }
+      : null,
+    settingsError: settingsRead.error,
+    cellPin: pinned
+      ? {
+          provider: pinned.provider,
+          model: pinned.model,
+          reasoning: pinned.reasoning,
+          reasoningEffort: pinned.reasoningEffort,
+          baseURL: pinned.baseURL
+        }
+      : null
+  };
+}
+
+/** 给本 cell 写完整 model pin（config.json 的 model）；失败返回 {ok:false, errors}。 */
+function writeCellModelPin(cellDir, choice) {
+  const home = configHome();
+  const catalog = readCatalog(home);
+  const picked = pickChoice(choice, catalog);
+  if (!picked.ok) return picked;
+  const parsed = parseProfile(picked.profile);
+  if (!parsed.ok) return { ok: false, errors: [parsed.error] };
+  patchCellConfig(cellDir, (config) => ({ ...config, model: parsed.profile }));
+  return { ok: true, profile: parsed.profile };
+}
+
+/** 删掉本 cell 的 pin，恢复跟随机器默认。 */
+function clearCellModelPin(cellDir) {
+  patchCellConfig(cellDir, (config) => {
+    const next = { ...config };
+    delete next.model;
+    return next;
+  });
+  return { ok: true };
+}
+
+/** 写机器默认（settings.json，影响所有跟随默认的 cell）。 */
+function writeMachineSettings(choice) {
+  const home = configHome();
+  const catalog = readCatalog(home);
+  const picked = pickChoice(choice, catalog);
+  if (!picked.ok) return picked;
+  const file = path.join(home, "settings.json");
+  const read = readJson(file);
+  const next = read.ok ? { ...read.value } : {};
+  next.defaultProvider = choice.provider;
+  next.defaultModel = choice.model;
+  next.defaultThinkingLevel = choice.thinkingLevel === undefined ? "auto" : choice.thinkingLevel;
+  writeJsonAtomic(file, next);
+  return { ok: true, profile: picked.profile };
+}
+
+module.exports = {
+  configHome,
+  resolveProfile,
+  resolveCredential,
+  DEFAULT_PROFILE,
+  readJson,
+  catalogForUi,
+  writeCellModelPin,
+  clearCellModelPin,
+  writeMachineSettings
+};

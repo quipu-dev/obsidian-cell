@@ -66,6 +66,10 @@ function mountShell(ctx) {
   stopButton.type = "button";
   stopButton.style.display = "none";
   composer.appendChild(stopButton);
+  const continueButton = el("button", "sc-btn sc-continue", "继续");
+  continueButton.type = "button";
+  continueButton.style.display = "none";
+  composer.appendChild(continueButton);
 
   const sessionsPane = createSessionsPane({ ctx });
   root.appendChild(sessionsPane.el);
@@ -77,12 +81,15 @@ function mountShell(ctx) {
   async function send() {
     const text = textarea.value;
     if (text.trim() === "") return;
+    const vm = ctx.viewModel();
+    const running = !!(vm && vm.running);
     textarea.value = "";
     if (view) view.__softletDraft = "";
-    const result = await ctx.sendUser(text);
+    const result = running ? ctx.steer(text) : await ctx.sendUser(text);
     if (!result.ok) {
       textarea.value = text;
       if (view) view.__softletDraft = text;
+      ctx.notice(result.error || "发送失败");
     }
   }
 
@@ -94,6 +101,9 @@ function mountShell(ctx) {
   }
   sendButton.addEventListener("click", () => void send());
   stopButton.addEventListener("click", () => ctx.stop());
+  continueButton.addEventListener("click", () => {
+    if (!ctx.continueTurn()) ctx.notice("现在没有可继续的回合");
+  });
   textarea.addEventListener("keydown", onKeydown);
 
   function render() {
@@ -129,9 +139,13 @@ function mountShell(ctx) {
     transcript.render(vm);
     sessionsPane.update(vm);
     settingsPane.update(vm);
-    sendButton.disabled = vm.running;
+    sendButton.disabled = false;
+    sendButton.textContent = vm.running ? "插话" : "发送";
+    textarea.placeholder = vm.running
+      ? "插话（回合运行中，Enter 发送；下一轮请求送达）"
+      : "说一句话（Enter 发送，Shift+Enter 换行）";
     stopButton.style.display = vm.running ? "" : "none";
-    textarea.disabled = vm.running;
+    continueButton.style.display = vm.canContinue && !vm.running ? "" : "none";
   }
 
   const unsubscribe = ctx.subscribe((event) => {

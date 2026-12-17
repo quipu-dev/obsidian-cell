@@ -330,9 +330,17 @@ function createTools({ cellDir, dataDir, jobs, host, env }) {
     async () => {
       const result = await host.prepareApply();
       if (!result.ok) return { text: `apply 失败：${result.error}`, isError: true };
-      if (result.unchanged) return `apply: 源码未变（unchanged），不换代码。当前工具：${result.tools.join(", ")}`;
+      const bootNote = result.bootChanged
+        ? "\n注意：main.js（启动层）自上次加载后有改动；热替换只换 src/，启动层要重新启用插件才生效。"
+        : "";
+      if (result.unchanged) {
+        if (result.bootChanged) {
+          return { text: `apply: src/ 源码未变（unchanged），不换代码。当前工具：${result.tools.join(", ")}${bootNote}`, isError: true };
+        }
+        return `apply: 源码未变（unchanged），不换代码。当前工具：${result.tools.join(", ")}`;
+      }
       return {
-        text: `apply: 源码已通过检查（工具：${result.tools.join(", ")}），即将热替换并交接本回合。`,
+        text: `apply: 源码已通过检查（工具：${result.tools.join(", ")}），即将热替换并交接本回合。${bootNote}`,
         handoff: true
       };
     }

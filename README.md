@@ -35,7 +35,30 @@ vault 的 `.gitignore` 加一行 `.softlet/`，同步工具也排除它：那是
 - `src/shell/`：harness 外壳：`index.js` 面板骨架与 tab、`transcript.js`、`sessions.js`、`settings.js`、`shell.css`。
 - `src/stage/`：页面正文：`App.js`（默认空）、`stage.css`。
 - `src/boot.js`：可变源码入口（适配层每次加载/换代都从这里 require）。
-- `catalog/`：能力地图；`AGENTS.md`：本细胞约定；`tools/check-boundary.js`；`docs/design.md`：设计稿。
+- `catalog/`：能力地图；`AGENTS.md`：本细胞约定；`docs/design.md`：设计稿。
+- `tools/`：`cell-new.js`（从模板铸新 cell 并装进 vault）、`cell-check.js`（契约检查，`--live` 经 CDP 探活）、
+  `cell-detach.js`（复制到新 vault 证明脱离）、`smoke.js`（无 Obsidian 的离线冒烟）、`check-boundary.js`。
+
+## 交互与运维
+
+- **插话**：回合运行中仍可输入，按钮变成「插话」；消息在模型下一次请求前以 `<softlet:interjection>` 送达，
+  未读到前标「插话 · 等待模型读到」。`turn/request.seqs` 记下送达了哪些插话。
+- **停止与继续**：停止是暂停（`turn/end interrupted user`）；「继续」按钮走 `turn/resume manual` 续跑同一回合。
+- **会话**：新建 / 切换 / 改名 / 删除单个 / 清空记忆。
+- **模型设置**：设置 tab 里固定本 cell（写 `config.json` 的完整 pin）或跟随机器默认，也可写为机器默认；
+  显示最近用量与上下文窗口。
+- **源码回滚**：每次成功加载/热替换都把生效的 `src/` 快照到 `<dataDir>/generations/<n>/`（保留 3 代）；
+  命令「回滚到上一代源码」或设置里的按钮把上一代写回并热替换。
+- **启动层改动**：`main.js` 的摘要单独记录；`apply` 发现它变了会返回 `bootChanged` 并提示重新启用插件。
+
+## 新建一个 cell
+
+```sh
+node tools/cell-new.js <target-dir> --name mycell --vault <vault-dir>   # 默认符号链接；--copy 复制目录
+node tools/cell-check.js <target-dir> [--live]                          # 契约检查（--live 连运行中的 Obsidian）
+node tools/cell-detach.js <new-vault-dir>                               # 复制成独立 vault 并验证脱离
+node tools/smoke.js                                                     # 离线冒烟（stub 模型）
+```
 
 ## 路径约定
 
