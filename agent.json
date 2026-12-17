@@ -1,0 +1,8 @@
+{
+  "format": "01M9WJKG022D2QB71QA3JEESPX",
+  "id": "cf30cb91-ef79-45e7-959a-f0beb4a3dd9c",
+  "name": "vault-cell",
+  "runtime": {
+    "entry": "main.js"
+  }
+}

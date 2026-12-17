@@ -1,0 +1,9 @@
+{
+  "id": "softlet-cf30cb91",
+  "name": "Softlet Cell",
+  "version": "0.1.0",
+  "minAppVersion": "1.4.0",
+  "description": "一个会改自己的 vault 细胞：在面板里对话，agent 改自己的源码，apply 后立即换上新代码。",
+  "author": "softlet",
+  "isDesktopOnly": true
+}
