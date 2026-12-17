@@ -103,3 +103,33 @@
   `turn/interrupt crash` → `turn/resume` → 模型继续并完成。
 - 端到端 5（多 cell）：同一 vault 里第二个 cell（`vault-cell-2`，`softlet-ecdb43eb`）可同时启用，
   命令带各自 plugin id 前缀，数据目录与会话独立，禁用一个不影响另一个。
+
+## 4. stage 与 shell 二分
+
+宿主差异：Obsidian 给插件的是 `ItemView.contentEl`（面板），没有文档页面；主题由宿主提供；面板窄。
+因此“浮层盖在页面上”改写成 **两个视图 + 两个源码区**：
+
+| 概念 | 视图 type | 源码 | 默认位置 | 归谁 |
+|---|---|---|---|---|
+| 页面（stage） | `<plugin-id>-stage` | `src/stage/App.js` + `stage.css` | 主工作区新 tab | 这个细胞自己的正文，默认空，agent 长功能的主要改动面 |
+| 面板（shell） | `<plugin-id>-shell` | `src/shell/{index,transcript,sessions,settings}.js` + `shell.css` | 右侧栏（没有则主区） | harness 外壳：对话/会话/设置、状态、banner |
+
+- 词表：用户说「页面」指 stage；说「面板 / 浮层 / tab」指 shell。stage 不放 harness 自述。
+- 依赖单向且互不依赖：`stage` ↛ `shell`，`shell` ↛ `stage`，两者都 ↛ `src/host/` 内部模块；
+  界面只能依赖 Node 内置模块与注入的 `ctx`（`cell`/`viewModel`/`subscribe`/`sendUser`/`stop`/`session` 管理/`openView`/`loadCss`/`notice`）。
+- 主题：`src/tokens.css` 是唯一调色板定义处，把 Obsidian 的 `--background-*` / `--text-*` 映射成 `--cell-*`；
+  `shell.css` / `stage.css` 只 `var(--cell-*)`，不得出现 `:root` 或自定义变量。
+- 边界是机器可检查的契约：`src/host/boundary.js` 在 `apply` 的 `prepareApply` 阶段运行（违规即拒绝，
+  错误回到模型上下文）；同一份实现可离线跑 `node tools/check-boundary.js`。
+- 视图生命周期：两个视图共享同一个 `Cell`（适配层单例）；`views: Map<view, {kind, unmount}>`；
+  `apply` 换代成功后用新模块图重挂所有打开的视图；`ctx` 用 getter 读 `plugin.cell`，不会拿到已 dispose 的旧 Cell。
+- 设置页在 Obsidian 插件设置里复用 `shell/settings.js` 的 `renderSettingsTab`（同一份信息与操作）。
+
+验证（真实 Obsidian）：
+
+- 两个视图各自打开：shell 三个 tab（对话/会话/设置）可切换；stage 默认 `.cell-stage-body` 空。
+- 边界拒绝：`stage` 里 `require("../shell/...")` → `apply` 失败「边界违规」；`stage.css` 使用未定义变量 → 同样拒绝；
+  合法样式与导入通过并返回 `unchanged` 当且仅当源码未变。
+- 自改页面：让 agent 给 `src/stage/App.js` 加“vault-cell 的页面 · src/ 下 .js 文件数”，
+  它改 `stage/App.js` 与 `catalog/stage-page.md` → `apply` → 页面重挂后显示计数文本，shell 面板照常，`check-boundary.js` 通过。
+- 热替换重挂：改 `stage/App.js` 后 `apply`，`views=2`，两视图都用新模块重挂，`<style>` 仍是 3 份（tokens / shell / stage）。

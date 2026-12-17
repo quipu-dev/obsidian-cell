@@ -320,8 +320,8 @@ class Cell {
 
         if (result.toolCalls.length === 0) {
           this.sessions.append(this.sessionId, { t: "turn/end", turnId, status: "done" });
-          this.emit({ type: "turn", running: false });
           this.running = false;
+          this.emit({ type: "turn", running: false });
           return;
         }
 
