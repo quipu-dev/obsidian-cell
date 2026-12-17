@@ -19,8 +19,8 @@ vault 的 `.gitignore` 加一行 `.softlet/`，同步工具也排除它：那是
 
 - `manifest.json` / `agent.json`：Obsidian 插件清单与 cell 身份；id 铸造后不变。
 - `main.js`：Obsidian 适配层（启动层）：注册面板/命令/设置、解析路径、载入 `src/`、编排 `apply`。
-- `src/*.js`：可变源码（纯 CommonJS，无构建）：`cell.js` 宿主与会话循环、`model.js` 流式请求、
-  `config.js` 模型配置解析、`prompt.js` 提示词与上下文块、`tools.js` 六件工具、`jobs.js` 后台任务、`ui.js` 面板。
+- `src/*.js`：可变源码（纯 CommonJS，无构建）：`cell.js` 宿主与会话循环、`model.js` 流式请求（Node http/https 手写 SSE，避开渲染进程 fetch 的 CORS）、
+  `config.js` 模型配置解析、`prompt.js` 提示词与上下文块、`tools.js` 工具面（read / write / edit / ls / shell / job / apply）、`jobs.js` 后台任务、`ui.js` 面板。
 - `styles.css`：面板样式（apply 时重新注入）。
 - `catalog/`：能力地图；`AGENTS.md`：本细胞约定；`docs/design.md`：设计稿。
 
