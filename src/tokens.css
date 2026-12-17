@@ -1,0 +1,25 @@
+/*
+ * 设计 token：唯一的调色板定义处（shell/stage 的 css 只消费 var(--cell-*)）。
+ * 明暗主题由 Obsidian 提供（body.theme-dark / body.theme-light 上的 --background-* 等），
+ * 这里只做映射，不定义自己的颜色值。
+ */
+body {
+  --cell-bg: var(--background-primary);
+  --cell-bg-alt: var(--background-secondary);
+  --cell-bg-elevated: var(--background-secondary-alt);
+  --cell-fg: var(--text-normal);
+  --cell-fg-muted: var(--text-muted);
+  --cell-accent: var(--interactive-accent);
+  --cell-on-accent: var(--text-on-accent);
+  --cell-border: var(--background-modifier-border);
+  --cell-danger: var(--text-error);
+  --cell-danger-bg: var(--background-modifier-error);
+  --cell-mono: var(--font-monospace);
+  --cell-gap: 6px;
+  --cell-gap-lg: 8px;
+  --cell-radius: 8px;
+  --cell-radius-sm: 4px;
+  --cell-font-sm: 12px;
+  --cell-font-xs: 11px;
+  --cell-font-md: 13px;
+}

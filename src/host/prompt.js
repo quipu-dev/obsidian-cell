@@ -28,6 +28,7 @@ const UNIVERSAL_RULES = [
   "失败是反馈：读错误、再决定下一步；不要为了「确认」反复读同一个文件。",
   "密钥只存在于环境变量或 <home>/.config/softlet/credentials.env，永远不要写进任何文件夹（包括 vault）。",
   "模型默认值在 <home>/.config/softlet（models.json + settings.json）；cell 的 config.json 只放完整 pin，没有 model 就跟随本机。",
+  "界面二分：用户说「页面」指 src/stage/App.js 的正文（stage 视图），不是 shell 面板的 tab；stage 不放 harness 自述（名字、模型、工具、欢迎屏都属 shell/设置）；stage 与 shell 互不 import，样式只消费 src/tokens.css 的 --cell-* 变量。",
   "相对路径从插件根算起；vault 里的笔记是用户数据，不是闭包的一部分，改它之前先确认用户要的就是改笔记。",
   "记忆（会话、附件、日志）在 <vault>/.softlet/<plugin-id>/，被 git 与同步忽略；文件夹里的其他东西都是可复制的闭包源码。"
 ];
@@ -63,8 +64,9 @@ function identityBlock(env) {
     `- vault 目录（用户数据）：${env.vaultDir}`,
     `- 记忆目录：${env.dataDir}`,
     `- 入口：main.js（启动层，Obsidian 加载；不被 apply 热换）`,
-    "- 源码：src/*.js（纯 CommonJS，无构建步骤；改完 apply 即热换）",
-    "- 目录契约：manifest.json / agent.json / src / catalog / AGENTS.md / docs"
+    "- 源码：src/ 下（纯 CommonJS，无构建步骤；改完 apply 即热换）：host/ 宿主与协议、shell/ harness 外壳、stage/ 页面正文",
+    "- 界面二分：src/stage/App.js 是这个细胞自己的页面（默认空）；src/shell/ 是对话面板外壳；样式 token 只在 src/tokens.css",
+    "- 目录契约：manifest.json / agent.json / src / catalog / AGENTS.md / tools / docs"
   ].join("\n");
 }
 
@@ -89,7 +91,7 @@ function toolCatalogBlock(tools) {
   lines.push("- 工具作用域：相对路径从插件根算起，绝对路径原样使用；vault 是用户数据，不是闭包。");
   lines.push("- shell 在插件根目录里跑命令，默认前台等 60 秒，超过转入后台并返回 job id；边界是 OS 权限。");
   lines.push("- job 的操作按 id 在宿主级名册上做，任务跨回合存在。");
-  lines.push("- 改了 src/*.js 之后必须调用 apply 才会进入正在运行的 cell；apply 失败时旧代码继续服务。");
+  lines.push("- 改了 src/ 下源码之后必须调用 apply 才会进入正在运行的 cell；apply 失败（语法、边界、运行期自检）时旧代码继续服务。");
   return lines.join("\n");
 }
 

@@ -1,0 +1,17 @@
+/* 页面正文的样式：只消费 tokens.css 的 --cell-* 变量。 */
+.cell-stage {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 12px 14px;
+  gap: var(--cell-gap-lg);
+  background: var(--cell-bg);
+  color: var(--cell-fg);
+  font-size: var(--cell-font-md);
+  overflow: auto;
+}
+.cell-stage-body {
+  flex: 1;
+  min-height: 0;
+}

@@ -52,11 +52,11 @@ const TOOL_PROMPTS = {
     ]
   },
   apply: {
-    snippet: "让源码改动生效：校验 src/*.js 的语法并热替换正在运行的代码（必须调用它，改动的源码才会在活的 cell 生效）。源码未变时返回 unchanged 且不换代码。",
+    snippet: "让源码改动生效：校验 src/ 下源码的语法与 stage/shell 边界并热替换正在运行的代码（必须调用它，改动的源码才会在活的 cell 生效）。源码未变时返回 unchanged 且不换代码。",
     guidelines: [
-      "改了 src/*.js 后调用 apply；apply 失败时旧代码继续服务，错误回到下一轮上下文。",
+      "改了 src/ 下源码后调用 apply；apply 失败（语法错误、边界违规、身份文件、运行期自检）时旧代码继续服务，错误回到下一轮上下文。",
       "apply 会结束当前回合并交接给新代码续跑（同一会话、同一历史），不需要再发一条消息确认。",
-      "apply 只换 src/ 里的可变源码；main.js 是启动层，改它要重新启用插件。"
+      "apply 只换 src/ 里的可变源码并重挂所有打开的视图；main.js 是启动层，改它要重新启用插件。"
     ]
   }
 };
@@ -325,7 +325,7 @@ function createTools({ cellDir, dataDir, jobs, host, env }) {
 
   define(
     "apply",
-    "校验 src/*.js 并热替换正在运行的代码：改完源码后必须调用它。源码未变时返回 unchanged 且不换代码；失败时旧代码继续服务。",
+    "校验 src/ 下源码的语法与 stage/shell 边界并热替换正在运行的代码：改完源码后必须调用它。源码未变时返回 unchanged 且不换代码；失败时旧代码继续服务。",
     { type: "object", additionalProperties: false, properties: {} },
     async () => {
       const result = await host.prepareApply();

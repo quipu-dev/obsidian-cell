@@ -2,11 +2,12 @@
  * Obsidian 适配层（启动层，相当于 softlet cell 里的 main.ts + start.js）。
  *
  * 它只做四件事：
- *   1. 向 Obsidian 注册面板/命令/设置（所有 id 带插件 id 前缀）；
+ *   1. 向 Obsidian 注册两个视图（stage 页面 / shell 面板）、命令与设置；
  *   2. 解析路径：闭包根 = 插件目录，数据根 = <vault>/.softlet/<plugin-id>；
- *   3. 用 createRequire 从 src/ 加载可变源码（纯 CommonJS，无构建步骤）；
- *   4. 编排 apply：校验源码语法 → 清 require 缓存 → 载入新模块图 → 自检并换新 Cell，
- *      失败则回滚缓存、旧 Cell 继续服务。
+ *   3. 用 createRequire 从 src/ 加载可变源码（纯 CommonJS，无构建步骤），
+ *      把 ctx 注入 shell.mountShell / stage.mountStage；
+ *   4. 编排 apply：校验语法、边界与身份文件 → 清 require 缓存 → 载入新模块图 →
+ *      自检并换新 Cell（失败回滚缓存、旧 Cell 继续服务），成功则重挂所有打开的视图。
  *
  * 这一层几乎不改；改它需要重新启用插件。
  */
@@ -25,9 +26,9 @@ const crypto = require("crypto");
 const { createRequire } = require("module");
 
 const PLUGIN_ID = "softlet-cf30cb91";
-const VIEW_TYPE = `${PLUGIN_ID}-panel`;
+const viewTypeOf = (kind) => `${PLUGIN_ID}-${kind}`;
 
-function listFilesRecursive(dir, suffix, out = []) {
+function listFilesRecursive(dir, suffixes, out = []) {
   let entries = [];
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -36,32 +37,33 @@ function listFilesRecursive(dir, suffix, out = []) {
   }
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) listFilesRecursive(full, suffix, out);
-    else if (entry.isFile() && entry.name.endsWith(suffix)) out.push(full);
+    if (entry.isDirectory()) listFilesRecursive(full, suffixes, out);
+    else if (entry.isFile() && suffixes.some((suffix) => entry.name.endsWith(suffix))) out.push(full);
   }
   return out;
 }
 
-class SoftletCellView extends ItemView {
-  constructor(leaf, plugin) {
+class CellView extends ItemView {
+  constructor(leaf, plugin, kind) {
     super(leaf);
     this.plugin = plugin;
+    this.kind = kind;
   }
 
   getViewType() {
-    return VIEW_TYPE;
+    return viewTypeOf(this.kind);
   }
 
   getDisplayText() {
-    return "Softlet Cell";
+    return this.kind === "stage" ? "Softlet Cell 页面" : "Softlet Cell 面板";
   }
 
   getIcon() {
-    return "bot";
+    return this.kind === "stage" ? "layout-template" : "bot";
   }
 
   async onOpen() {
-    await this.plugin.attachView(this);
+    await this.plugin.attachView(this, this.kind);
   }
 
   async onClose() {
@@ -79,6 +81,7 @@ class SoftletCellPlugin extends Plugin {
     this.dataDir = path.join(this.baseDir, ".softlet", PLUGIN_ID);
     this.stateFile = path.join(this.dataDir, "host-state.json");
     fs.mkdirSync(this.dataDir, { recursive: true });
+
     // Node 的 require 会把符号链接解析成 realpath，模块缓存的 key 也是 realpath：
     // 插件目录可能是符号链接（安装时常见），清理缓存要同时认两种前缀。
     this.cachePrefixes = [this.cellDir + path.sep];
@@ -88,10 +91,13 @@ class SoftletCellPlugin extends Plugin {
       // ignore
     }
     this.cellReq = createRequire(path.join(this.cellDir, "main.js"));
+
     this.jobs = null;
     this.cell = null;
-    this.activeView = null;
-    this.unmount = null;
+    /** view -> { kind, unmount }：所有打开着的 stage/shell 视图。 */
+    this.views = new Map();
+    /** css 相对路径 -> <style> 元素。 */
+    this.styleEls = new Map();
     this.loadError = null;
     this.appliedHash = null;
 
@@ -100,12 +106,18 @@ class SoftletCellPlugin extends Plugin {
       swap: () => this.swap()
     };
 
-    this.registerView(VIEW_TYPE, (leaf) => new SoftletCellView(leaf, this));
-    this.addRibbonIcon("bot", "Softlet Cell", () => void this.activateView());
+    this.registerView(viewTypeOf("stage"), (leaf) => new CellView(leaf, this, "stage"));
+    this.registerView(viewTypeOf("shell"), (leaf) => new CellView(leaf, this, "shell"));
+    this.addRibbonIcon("bot", "Softlet Cell 面板", () => void this.activateView("shell"));
     this.addCommand({
       id: "open-panel",
-      name: "打开对话面板",
-      callback: () => void this.activateView()
+      name: "打开面板",
+      callback: () => void this.activateView("shell")
+    });
+    this.addCommand({
+      id: "open-page",
+      name: "打开页面",
+      callback: () => void this.activateView("stage")
     });
     this.addCommand({
       id: "new-session",
@@ -125,11 +137,16 @@ class SoftletCellPlugin extends Plugin {
   }
 
   onunload() {
-    this.detachView(this.activeView);
-    try {
-      this.app.workspace.detachLeavesOfType(VIEW_TYPE);
-    } catch {
-      // ignore
+    for (const [view] of [...this.views]) this.detachView(view);
+    this.views.clear();
+    for (const style of this.styleEls.values()) style.remove();
+    this.styleEls.clear();
+    for (const kind of ["stage", "shell"]) {
+      try {
+        this.app.workspace.detachLeavesOfType(viewTypeOf(kind));
+      } catch {
+        // ignore
+      }
     }
     if (this.cell) {
       try {
@@ -176,6 +193,29 @@ class SoftletCellPlugin extends Plugin {
     }
   }
 
+  /** 把 cellDir 里的 css 注入成 <style>（同一份更新内容，不重复创建）。 */
+  loadCss(rel) {
+    const file = path.resolve(this.cellDir, rel);
+    if (!file.startsWith(this.cellDir + path.sep) && !file.startsWith((this.cachePrefixes[1] || this.cellDir) + path.sep)) {
+      return;
+    }
+    let css = "";
+    try {
+      css = fs.readFileSync(file, "utf8");
+    } catch {
+      return;
+    }
+    const key = rel;
+    let style = this.styleEls.get(key);
+    if (!style) {
+      style = document.createElement("style");
+      style.dataset.softletCss = `${PLUGIN_ID}:${key}`;
+      document.head.appendChild(style);
+      this.styleEls.set(key, style);
+    }
+    style.textContent = css;
+  }
+
   // ---------- 加载与热替换 ----------
 
   bootInitial() {
@@ -194,18 +234,16 @@ class SoftletCellPlugin extends Plugin {
       });
       this.appliedHash = this.hashSource();
       this.writeHostState({ appliedHash: this.appliedHash });
+      this.loadCss("src/tokens.css");
     } catch (error) {
       this.loadError = String((error && error.stack) || error);
       console.error("[softlet-cell] load failed", error);
     }
   }
 
-  /** 可变源码的摘要：src/**\/*.js 与 styles.css。 */
+  /** 可变源码的摘要：src/**\/*.js 与 src/**\/*.css（含 tokens.css 与两套样式）。 */
   hashSource() {
-    const files = [
-      ...listFilesRecursive(path.join(this.cellDir, "src"), ".js"),
-      path.join(this.cellDir, "styles.css")
-    ].sort();
+    const files = listFilesRecursive(path.join(this.cellDir, "src"), [".js", ".css"]).sort();
     const hash = crypto.createHash("sha256");
     for (const file of files) {
       let content = "";
@@ -222,6 +260,10 @@ class SoftletCellPlugin extends Plugin {
     return hash.digest("hex");
   }
 
+  isCellModule(key) {
+    return this.cachePrefixes.some((prefix) => key.startsWith(prefix));
+  }
+
   prepareApply() {
     try {
       const newHash = this.hashSource();
@@ -229,7 +271,7 @@ class SoftletCellPlugin extends Plugin {
       if (newHash === this.appliedHash) {
         return { ok: true, unchanged: true, tools, newHash };
       }
-      const files = listFilesRecursive(path.join(this.cellDir, "src"), ".js").sort();
+      const files = listFilesRecursive(path.join(this.cellDir, "src"), [".js"]).sort();
       for (const file of files) {
         const rel = path.relative(this.cellDir, file);
         const code = fs.readFileSync(file, "utf8");
@@ -247,6 +289,14 @@ class SoftletCellPlugin extends Plugin {
           return { ok: false, error: `${name} 不是合法 JSON: ${error.message}` };
         }
       }
+      // stage / shell 二分的边界是机器可检查的契约（src/host/boundary.js）
+      try {
+        const boundary = this.cellReq(path.join(this.cellDir, "src", "host", "boundary.js"));
+        const checked = boundary.checkBoundary(this.cellDir);
+        if (!checked.ok) return { ok: false, error: `边界违规：${checked.errors.join("；")}` };
+      } catch (error) {
+        return { ok: false, error: `边界检查失败：${String((error && error.message) || error)}` };
+      }
       return { ok: true, unchanged: false, pendingReload: true, tools, newHash };
     } catch (error) {
       return { ok: false, error: String((error && error.message) || error) };
@@ -257,10 +307,6 @@ class SoftletCellPlugin extends Plugin {
    * 把新源码换进正在运行的 cell：清掉旧模块缓存，载入新模块图、建新 Cell 并等它 init 完成。
    * 任何一步失败都恢复旧缓存并抛出——旧 Cell 继续服务。
    */
-  isCellModule(key) {
-    return this.cachePrefixes.some((prefix) => key.startsWith(prefix));
-  }
-
   async swap() {
     const cache = this.cellReq.cache || require.cache;
     const snapshot = new Map();
@@ -280,6 +326,7 @@ class SoftletCellPlugin extends Plugin {
       this.appliedHash = this.hashSource();
       this.writeHostState({ appliedHash: this.appliedHash });
       this.loadError = null;
+      this.loadCss("src/tokens.css");
       if (oldCell) {
         try {
           oldCell.dispose("reload");
@@ -287,7 +334,10 @@ class SoftletCellPlugin extends Plugin {
           console.error("[softlet-cell] old cell dispose failed", error);
         }
       }
-      if (this.activeView) this.mountCellInto(this.activeView);
+      // 换代后所有打开的视图都用新模块图重挂（ctx.cell 指向新实例）
+      for (const [view, record] of [...this.views]) {
+        this.mountView(view, record.kind);
+      }
       new Notice("Softlet Cell：源码已热替换");
       return true;
     } catch (error) {
@@ -322,29 +372,80 @@ class SoftletCellPlugin extends Plugin {
     }
     try {
       await this.swap();
-      // 没有回合在交接：新 Cell 不会自动续跑，只需要把界面挂上去
     } catch (error) {
       new Notice(`apply 失败：${String((error && error.message) || error)}`);
     }
   }
 
-  // ---------- 视图 ----------
+  // ---------- 视图与注入的 ctx ----------
 
-  async activateView() {
+  makeContext(view, kind) {
+    const plugin = this;
+    return {
+      kind,
+      obsidian,
+      app: this.app,
+      plugin,
+      view,
+      containerEl: view.contentEl,
+      get cell() {
+        return plugin.cell;
+      },
+      subscribe(listener) {
+        return plugin.cell ? plugin.cell.subscribe(listener) : () => {};
+      },
+      viewModel() {
+        return plugin.cell ? plugin.cell.viewModel() : null;
+      },
+      sendUser(text) {
+        return plugin.cell ? plugin.cell.sendUser(text) : Promise.resolve({ ok: false, error: "没有可用的 cell" });
+      },
+      stop() {
+        return plugin.cell ? plugin.cell.stop() : false;
+      },
+      newSession() {
+        return plugin.cell ? plugin.cell.newSession() : false;
+      },
+      selectSession(id) {
+        return plugin.cell ? plugin.cell.selectSession(id) : false;
+      },
+      clearMemory() {
+        return plugin.cell ? plugin.cell.clearMemory() : false;
+      },
+      openView(other) {
+        return plugin.activateView(other);
+      },
+      loadCss(rel) {
+        return plugin.loadCss(rel);
+      },
+      notice(message) {
+        new Notice(message);
+      },
+      log(...args) {
+        console.log("[softlet-cell]", ...args);
+      }
+    };
+  }
+
+  async activateView(kind) {
+    const type = viewTypeOf(kind);
     const { workspace } = this.app;
-    for (const entry of workspace.getLeavesOfType(VIEW_TYPE)) {
+    for (const entry of workspace.getLeavesOfType(type)) {
       if (!entry.view || entry.view.plugin !== this) entry.detach();
     }
-    let leaf = workspace.getLeavesOfType(VIEW_TYPE)[0];
+    let leaf = workspace.getLeavesOfType(type)[0];
     if (!leaf) {
-      leaf = workspace.getRightLeaf(false) || workspace.getLeaf(true);
-      await leaf.setViewState({ type: VIEW_TYPE, active: true });
+      // 页面在主工作区，面板在右侧栏（侧栏没有就退到主区）
+      leaf = kind === "stage"
+        ? workspace.getLeaf("tab")
+        : workspace.getRightLeaf(false) || workspace.getLeaf(true);
+      await leaf.setViewState({ type, active: true });
     }
     workspace.revealLeaf(leaf);
   }
 
-  async attachView(view) {
-    this.activeView = view;
+  async attachView(view, kind) {
+    this.views.set(view, { kind });
     if (this.loadError) {
       view.contentEl.setText(`Softlet Cell 加载失败：\n${this.loadError}`);
       return;
@@ -356,50 +457,46 @@ class SoftletCellPlugin extends Plugin {
         // init 错误已记在 cell 侧
       }
     }
-    this.mountCellInto(view);
+    this.mountView(view, kind);
   }
 
-  mountCellInto(view) {
+  mountView(view, kind) {
+    const previous = this.views.get(view);
+    if (previous && previous.unmount) {
+      try {
+        previous.unmount();
+      } catch (error) {
+        console.error("[softlet-cell] unmount failed", error);
+      }
+    }
     if (!this.cell) {
       view.contentEl.setText(`Softlet Cell 加载失败：\n${this.loadError || "没有可用的 cell"}`);
       return;
     }
     try {
-      if (this.unmount) {
-        try {
-          this.unmount();
-        } catch {
-          // ignore
-        }
-        this.unmount = null;
-      }
-      const ui = this.cellReq(path.join(this.cellDir, "src", "ui.js"));
-      this.unmount = ui.mount({
-        cell: this.cell,
-        containerEl: view.contentEl,
-        view,
-        obsidian,
-        app: this.app
-      });
+      const ctx = this.makeContext(view, kind);
+      const entry = kind === "stage" ? "src/stage/App.js" : "src/shell/index.js";
+      const mod = this.cellReq(path.join(this.cellDir, entry));
+      const handle = kind === "stage" ? mod.mountStage(ctx) : mod.mountShell(ctx);
+      this.views.set(view, { kind, unmount: handle && handle.unmount });
     } catch (error) {
       console.error("[softlet-cell] mount failed", error);
       view.contentEl.setText(`界面挂载失败：\n${String((error && error.stack) || error)}`);
+      this.views.set(view, { kind });
     }
   }
 
   detachView(view) {
     if (!view) return;
-    if (this.activeView === view) {
-      this.activeView = null;
-      if (this.unmount) {
-        try {
-          this.unmount();
-        } catch {
-          // ignore
-        }
-        this.unmount = null;
+    const record = this.views.get(view);
+    if (record && record.unmount) {
+      try {
+        record.unmount();
+      } catch (error) {
+        console.error("[softlet-cell] unmount failed", error);
       }
     }
+    this.views.delete(view);
   }
 }
 
@@ -410,62 +507,22 @@ class SoftletSettingTab extends PluginSettingTab {
   }
 
   display() {
-    const { containerEl } = this;
-    containerEl.empty();
     const plugin = this.plugin;
-
-    new Setting(containerEl).setName("Softlet Cell").setHeading();
-
+    const ctx = plugin.makeContext({ contentEl: this.containerEl }, "settings");
     if (plugin.loadError) {
-      new Setting(containerEl)
-        .setName("加载错误")
-        .setDesc(plugin.loadError);
+      this.containerEl.empty();
+      new Setting(this.containerEl).setName("Softlet Cell").setHeading();
+      new Setting(this.containerEl).setName("加载错误").setDesc(plugin.loadError);
+      return;
     }
-
-    const cell = plugin.cell;
-    const vm = cell ? cell.viewModel() : null;
-
-    new Setting(containerEl)
-      .setName("闭包目录（可自改源码）")
-      .setDesc(plugin.cellDir);
-    new Setting(containerEl)
-      .setName("数据目录（记忆，被 ignore）")
-      .setDesc(plugin.dataDir);
-    if (vm) {
-      new Setting(containerEl)
-        .setName("模型")
-        .setDesc(
-          vm.profileError
-            ? `配置错误：${vm.profileError}`
-            : `${vm.profile.provider} / ${vm.profile.model}（来源 ${vm.profileSource}）；密钥：${vm.credentialStatus === "configured" ? "已配置" : vm.credentialMessage || "缺失"}`
-        );
-      new Setting(containerEl)
-        .setName("工具")
-        .setDesc(vm.tools.join(", "));
+    try {
+      const settings = plugin.cellReq(path.join(plugin.cellDir, "src", "shell", "settings.js"));
+      settings.renderSettingsTab({ obsidian, containerEl: this.containerEl, ctx });
+    } catch (error) {
+      this.containerEl.empty();
+      new Setting(this.containerEl).setName("Softlet Cell").setHeading();
+      new Setting(this.containerEl).setName("设置页加载失败").setDesc(String((error && error.message) || error));
     }
-
-    new Setting(containerEl)
-      .setName("新建会话")
-      .setDesc("开一个新的会话记忆")
-      .addButton((button) =>
-        button.setButtonText("新建").onClick(() => {
-          if (plugin.cell && plugin.cell.newSession()) new Notice("已新建会话");
-          else new Notice("回合运行中，先停止");
-        })
-      );
-
-    new Setting(containerEl)
-      .setName("清空记忆")
-      .setDesc("删除 dataDir 里的会话与附件（不可恢复）")
-      .addButton((button) =>
-        button
-          .setWarning()
-          .setButtonText("清空")
-          .onClick(() => {
-            if (plugin.cell && plugin.cell.clearMemory()) new Notice("记忆已清空");
-            else new Notice("回合运行中，先停止");
-          })
-      );
   }
 }
 
