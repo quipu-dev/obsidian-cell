@@ -23,10 +23,11 @@
 │   └── .gitignore                      ← config.json（本 cell 模型 pin，本地）
 ├── .softlet/                           ← 整个目录被 ignore
 │   └── <plugin-id>/
-│       ├── sessions/*.jsonl            ← 会话记忆（只增不改）
+│       ├── sessions/<id>/session.jsonl ← 会话记忆（header + {type,seq,time,data}，只增不改）
+│       ├── sessions/current            ← 当前会话 id（一行文本）
 │       ├── jobs/*.log                  ← 后台任务完整日志
 │       ├── generations/<n>/src/        ← 生效源码的代级快照（保留最近 3 代）
-│       ├── cell-state.json             ← 当前会话 id
+│       ├── run.json                    ← 活性与代号心跳（由 main.js 写）
 │       └── host-state.json             ← 上次生效的源码摘要、启动层摘要、代号
 └── 笔记/…                              ← 用户数据：cell 的输入输出，不是任何 cell 的闭包
 ```
@@ -48,7 +49,8 @@
 | 面板 UI | 纯 DOM + Obsidian `MarkdownRenderer`，不引 React/打包 | 零构建；markdown 原生渲染；样式由 `ctx.loadCss` 注入 `<style>`（`tokens.css` 与各自区域的 css），改样式 apply 即生效 |
 | 模型请求 | Node `http`/`https` 手写 SSE，不用渲染进程 `fetch` | 渲染进程 fetch 会被 CORS preflight 挡掉（`app://obsidian.md`）；Node 请求无此限制 |
 | 模型配置 | 完全沿用 `<home>/.config/softlet` 三层解析；cell 的 `config.json` 可选完整 pin | 与主 cell 同一契约；密钥永不进 vault；machine default 选不到时 fail closed |
-| 提示词 | 系统提示词冻结成 `session/prompt`；身份/约定/工具目录走 `message/context` 上下文块 + `context/digest` 判更新 | 上下文变更追加记录而非重写前缀 |
+| 提示词 | 系统提示词冻结成 `session/prompt`；身份/约定/工具目录各是一条 `message/context` 块（`data.block` + `mode load|update` + 正文 `digest` 判更新） | 上下文变更追加记录而非重写前缀；块名与 node 宿主细胞一致 |
+| 会话格式 | 与 node 宿主细胞同一个线格式（`@softlet/session` 的格式 id）：header 行 + `{type, seq, time, data}`；`sessions/<id>/session.jsonl` + `sessions/current` | 外部观测站（cellwright 的四视图会话检查器、指标与转录）读同一份文件，不再有第二个解析器；词表破坏性变更时铸新格式 id，旧会话不迁移 |
 | 多 cell | 一个 cell 一个插件目录；不共享内核、不做管理器/加载器；注册项一律带 pluginId 前缀 | 复制目录即复制个体；跨 cell 只经 vault 数据耦合（同 vault 复制需铸新 id 与新记忆目录） |
 | 分发 | 侧载：符号链接或复制目录到 `.obsidian/plugins/<id>/`；不进社区商店 | 商店升级会覆盖被自改过的源码，审核也不接受运行期改写并加载自身代码的形态 |
 | 后台任务 | `JobService` 归适配层持有（跨 apply 存活）；被 wait 过的任务结算不重复通知模型 | 热替换不结束任务；未等待的任务结束时写 `<softlet:event kind="job">` |
@@ -80,7 +82,7 @@
 
 ### 2.3 会话与恢复
 
-记录类型与字段在 `src/host/session.js` 顶部注释。启动时 `lastTurnBoundary()`：
+记录类型与字段在 `src/host/session.js` 顶部注释（与 node 宿主细胞同一个会话格式）。启动时 `lastTurnBoundary()`：
 
 - 最后边界是 `turn/start`/`turn/resume`（崩溃或插件卸载留下）→ 给未配对 tool call 补
   「结果未知」工具结果 → `turn/interrupt crash` → notice + `turn/resume` → 续跑；
@@ -98,20 +100,33 @@ job id；尺寸上限与前台预算在同文件顶部常量。
 
 ### 2.5 交互与运维
 
-- **插话（steer）**：`Cell.steer(text)` 在回合运行中追加 `message/user {steer:true}`，下一轮请求前清空队列并把
-  它的 `seq` 写进 `turn/request.seqs`；投影时包成 `<softlet:interjection>`；`viewModel.pendingSteerSeqs`
+- **插话（steer）**：`Cell.steer(text)` 在回合运行中追加 `message/user` 记录（`data.steer: true`），下一轮请求前清空队列并把
+  它的 `seq` 写进 `turn/request` 的 `data.seqs`；投影时包成 `<softlet:interjection>`；`viewModel.pendingSteerSeqs`
   标出还没被任何请求读到的插话，界面标「插话 · 等待模型读到」。
 - **会话管理**：`session/title` 记录支持改名；`deleteSession(id)` 删除单个（删当前会话时切到别的或新建）；
   会话 tab 行内有「改名」与「删除」（`ctx.confirm`）。
 - **模型设置可写**：`src/host/config.js` 提供 `catalogForUi` / `writeCellModelPin` / `clearCellModelPin` /
   `writeMachineSettings`；设置 tab 的模型表单可在「本 cell 固定」（写 `config.json` 完整 pin）与
   「跟随机器默认」之间切换，也可把选择写为机器默认；保存后 `Cell.refreshConfig()` 重读并通知界面。
-  另显示最近用量（`message/assistant.usage`）与上下文窗口。
+  另显示最近用量（`usage` 记录）与上下文窗口。
 - **代级快照与回滚**：每次成功加载/热替换把生效的 `src/` 快照到 `dataDir/generations/<n>/`（保留最近 3 代）；
   命令「回滚到上一代源码」与设置按钮调用 `rollback()`（用户动作，不是模型工具）：用更早一代覆盖 `src/` 并走正常
   热替换。`generationInfo()` 报告当前代与保留代，设置页显示并据此禁用按钮。
 
-### 2.6 开发与验收工具（tools/）
+### 2.6 换格式与重铸（标准流程）
+
+会话词表或闭包形状有破坏性变化（换了会话格式、改了记忆布局、`main.js` 启动层变了）时，**不迁移旧会话**：
+
+1. 删掉实验区的实例：测试 vault 里的插件目录（符号链接或副本）与它们的记忆目录 `<vault>/.softlet/<plugin-id>/`；
+2. 用 `tools/cell-new.js` 从种子重新铸（`--vault <vault>` 默认装符号链接进 `.obsidian/plugins/`）——peer 得到
+   新 id 与新记忆目录；
+3. 种子本体装进测试 vault 的方式是符号链接（`ln -s <种子目录> <vault>/.obsidian/plugins/<plugin-id>`）；
+   重新启用插件或重开测试 vault 即可，不需要旧记忆。
+
+真实 vault 里的 cell 有自己的更新与记忆，不在这条流程里；它的旧会话同样不迁移（格式变了 `openSession`
+会拒绝，检查器照常只读显示）。
+
+### 2.7 开发与验收工具（tools/）
 
 - `cell-new.js`：从模板 cell 复制闭包（跳过 `.git`、记忆、`config.json`）→ 铸新 cell UUID 与
   `pluginId = softlet-<id 前 8 位>` → 改 `manifest.json` / `agent.json` / `main.js` 的 `PLUGIN_ID` →
@@ -122,8 +137,8 @@ job id；尺寸上限与前台预算在同文件顶部常量。
 - `cell-detach.js`：把 cell 复制成新 vault 的插件目录（保留同一身份、不带记忆），校验契约并确认文本里
   不再出现源路径，证明脱离源位置能活。
 - `smoke.js`：无 Obsidian 的离线冒烟（本地 stub `/chat/completions` 服务器 + 临时 cell 副本 + 环境变量
-  指向临时 `SOFTLET_CONFIG_HOME`）：真实回合调用 `ls` 工具、回合中插话送达、崩溃未闭合回合续跑、
-  停止后手动继续。
+  指向临时 `SOFTLET_CONFIG_HOME`）：真实回合调用 `ls` 工具、会话文件是 node 宿主格式、回合中插话送达、
+  崩溃未闭合回合续跑、停止后手动继续。
 - `check-boundary.js`：单独的 stage/shell 边界检查（与 `apply` 同一份实现）。
 
 ## 3. stage 与 shell 二分

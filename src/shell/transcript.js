@@ -1,6 +1,7 @@
 /**
  * 对话转录：把会话记录投影成 DOM（用户气泡、运行时通知、上下文块折叠、
  * 思考/工具折叠、markdown 助手气泡），以及流式期间的 live 区。
+ * 记录形状与 node 宿主细胞一致：`{type, seq, time, data}`（见 src/host/session.js）。
  * 只依赖注入的 ctx（obsidian / app / component），不 import host 或 stage。
  */
 function el(tag, cls, text) {
@@ -26,6 +27,13 @@ function renderMarkdown(obsidian, app, markdown, target, component) {
     target.textContent = markdown;
   }
 }
+
+const BLOCK_LABELS = {
+  cell_identity: "细胞身份",
+  project_instructions: "项目约定",
+  tool_catalog: "工具目录",
+  job: "后台任务"
+};
 
 function createTranscript({ obsidian, app, component, containerEl }) {
   let live = null;
@@ -55,50 +63,117 @@ function createTranscript({ obsidian, app, component, containerEl }) {
     live = null;
     const toolResults = new Map();
     for (const record of vm.records) {
-      if (record.t === "message/tool" && typeof record.toolCallId === "string") {
-        toolResults.set(record.toolCallId, record);
+      if (record.type === "tool/result" && record.data && typeof record.data.toolCallId === "string") {
+        toolResults.set(record.data.toolCallId, record.data);
       }
     }
+    /** 流式草稿：message/assistant 一到，它的 draft 就作废。 */
+    const finished = new Set();
     for (const record of vm.records) {
-      if (record.t === "message/user") {
+      if (record.type === "message/assistant" && typeof record.data.draftId === "string") {
+        finished.add(record.data.draftId);
+      }
+    }
+    const drafts = new Map();
+    let lastAnswer = "";
+    for (const record of vm.records) {
+      const data = record.data || {};
+      if (record.type === "turn/start") {
+        lastAnswer = "";
+      } else if (record.type === "message/user") {
         const row = el("div", "sc-row sc-user");
-        if (record.steer === true) {
+        if (data.steer === true) {
           const pending = Array.isArray(vm.pendingSteerSeqs) && vm.pendingSteerSeqs.includes(record.seq);
           row.appendChild(el("div", "sc-steer-label", pending ? "插话 · 等待模型读到" : "插话"));
         }
-        row.appendChild(el("div", "sc-bubble sc-user-bubble", record.text));
+        row.appendChild(el("div", "sc-bubble sc-user-bubble", data.text));
         containerEl.appendChild(row);
-      } else if (record.t === "message/notice") {
-        containerEl.appendChild(el("div", "sc-row sc-notice", record.text));
-      } else if (record.t === "message/context") {
+      } else if (record.type === "message/notice") {
+        containerEl.appendChild(el("div", "sc-row sc-notice", data.text));
+      } else if (record.type === "message/context") {
         const details = el("details", "sc-fold sc-context");
-        details.appendChild(el("summary", "", record.name === "update" ? "上下文块已更新" : "上下文已装载"));
-        details.appendChild(el("pre", "sc-pre", record.text));
+        const label = BLOCK_LABELS[data.block] || data.block || "上下文";
+        const title = data.mode === "update" ? `${label}已更新` : `${label}已装载`;
+        details.appendChild(el("summary", "", title));
+        details.appendChild(el("pre", "sc-pre", data.text));
         containerEl.appendChild(details);
-      } else if (record.t === "message/assistant") {
+      } else if (record.type === "assistant/partial") {
+        const key = typeof data.draftId === "string" ? data.draftId : "";
+        if (key === "" || finished.has(key)) continue;
+        const text = typeof data.text === "string" ? data.text : "";
+        const thinking = typeof data.thinking === "string" ? data.thinking : "";
+        let draft = drafts.get(key);
+        if (draft === undefined) {
+          const row = el("div", "sc-row sc-assistant");
+          let thinkEl = null;
+          if (thinking !== "") {
+            thinkEl = el("details", "sc-fold sc-thinking");
+            thinkEl.appendChild(el("summary", "", "思考"));
+            thinkEl.appendChild(el("pre", "sc-pre", thinking));
+            row.appendChild(thinkEl);
+          }
+          const bubble = el("div", "sc-bubble sc-assistant-bubble", text);
+          row.appendChild(bubble);
+          containerEl.appendChild(row);
+          draft = { row, thinkEl, bubble, text, thinking };
+          drafts.set(key, draft);
+          continue;
+        }
+        if (thinking !== "") {
+          if (draft.thinkEl === null) {
+            draft.thinkEl = el("details", "sc-fold sc-thinking");
+            draft.thinkEl.appendChild(el("summary", "", "思考"));
+            draft.thinkEl.appendChild(el("pre", "sc-pre", ""));
+            draft.row.insertBefore(draft.thinkEl, draft.bubble);
+          }
+          draft.thinking += thinking;
+          draft.thinkEl.querySelector("pre").textContent = draft.thinking;
+        }
+        draft.text += text;
+        draft.bubble.textContent = draft.text;
+      } else if (record.type === "message/assistant") {
+        if (typeof data.draftId === "string" && drafts.has(data.draftId)) {
+          drafts.get(data.draftId).row.remove();
+          drafts.delete(data.draftId);
+        }
         const row = el("div", "sc-row sc-assistant");
-        if (record.reasoning) {
+        if (data.reasoning) {
           const details = el("details", "sc-fold sc-thinking");
           details.appendChild(el("summary", "", "思考"));
-          details.appendChild(el("pre", "sc-pre", record.reasoning));
+          details.appendChild(el("pre", "sc-pre", data.reasoning));
           row.appendChild(details);
         }
-        if (Array.isArray(record.toolCalls)) {
-          for (const call of record.toolCalls) {
+        if (Array.isArray(data.toolCalls)) {
+          for (const call of data.toolCalls) {
             const result = toolResults.get(call.id);
-            const details = el("details", "sc-fold sc-tool" + (result && result.isError ? " sc-tool-error" : ""));
-            const status = result ? (result.isError ? "失败" : "完成") : "未配对";
+            const details = el(
+              "details",
+              "sc-fold sc-tool" + (result && result.ok === false ? " sc-tool-error" : "")
+            );
+            const status = result ? (result.ok === false ? "失败" : "完成") : "未配对";
             details.appendChild(el("summary", "", `工具 ${call.name} · ${status}`));
-            details.appendChild(el("pre", "sc-pre", `参数\n${prettyArgs(call.arguments)}\n\n结果\n${result ? result.text : "（没有结果记录）"}`));
+            details.appendChild(
+              el("pre", "sc-pre", `参数\n${prettyArgs(call.arguments)}\n\n结果\n${result ? result.preview : "（没有结果记录）"}`)
+            );
             row.appendChild(details);
           }
         }
-        if (record.text && record.text.trim() !== "") {
+        if (data.text && data.text.trim() !== "") {
           const bubble = el("div", "sc-bubble sc-assistant-bubble");
-          renderMarkdown(obsidian, app, record.text, bubble, component);
+          renderMarkdown(obsidian, app, data.text, bubble, component);
           row.appendChild(bubble);
+          lastAnswer = data.text;
         }
         containerEl.appendChild(row);
+      } else if (record.type === "turn/assistant") {
+        if (data.text && data.text !== lastAnswer) {
+          const row = el("div", "sc-row sc-assistant");
+          const bubble = el("div", "sc-bubble sc-assistant-bubble");
+          renderMarkdown(obsidian, app, data.text, bubble, component);
+          row.appendChild(bubble);
+          containerEl.appendChild(row);
+          lastAnswer = data.text;
+        }
       }
     }
     renderLive(vm);

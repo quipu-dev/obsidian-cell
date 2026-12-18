@@ -42,9 +42,9 @@ vault 的 `.gitignore` 加一行 `.softlet/`，同步工具也排除它：那是
 ## 交互与运维
 
 - **插话**：回合运行中仍可输入，按钮变成「插话」；消息在模型下一次请求前以 `<softlet:interjection>` 送达，
-  未读到前标「插话 · 等待模型读到」。`turn/request.seqs` 记下送达了哪些插话。
+  未读到前标「插话 · 等待模型读到」。`turn/request` 的 `data.seqs` 记下送达了哪些插话。
 - **停止与继续**：停止是暂停（`turn/end interrupted user`）；「继续」按钮走 `turn/resume manual` 续跑同一回合。
-- **会话**：新建 / 切换 / 改名 / 删除单个 / 清空记忆。
+- **会话**：新建 / 切换 / 改名 / 删除单个 / 清空记忆。记忆在 `<vault>/.softlet/<plugin-id>/sessions/<id>/session.jsonl`，与 node 宿主细胞同一个会话格式（header + `{type,seq,time,data}`；`catalog/sessions.md`）。
 - **模型设置**：设置 tab 里固定本 cell（写 `config.json` 的完整 pin）或跟随机器默认，也可写为机器默认；
   显示最近用量与上下文窗口。
 - **活性文件**：`onload` 与每次成功 `apply` 后往 `<vault>/.softlet/<plugin-id>/run.json` 写心跳（每 5 秒刷新），`onunload` 删除；字段与 stale 判据见 `catalog/runtime-status.md`。

@@ -95,21 +95,34 @@ function toolCatalogBlock(tools) {
   return lines.join("\n");
 }
 
-/**
- * 生成当前上下文块的全文与摘要。env 由宿主传入（cellDir/dataDir/vaultDir/name/ids），
- * tools 来自当前工具注册表。
- */
-function buildContext(env, tools) {
-  const blocks = [];
-  blocks.push(`<softlet:cell_identity>\n${identityBlock(env)}\n</softlet:cell_identity>`);
-  const instructions = projectInstructionsBlock(env);
-  if (instructions) {
-    blocks.push(`<softlet:project_instructions>\n${instructions}\n</softlet:project_instructions>`);
-  }
-  blocks.push(`<softlet:tool_catalog>\n${toolCatalogBlock(tools)}\n</softlet:tool_catalog>`);
-  const text = blocks.join("\n\n");
-  const digest = crypto.createHash("sha256").update(text).digest("hex");
-  return { text, digest };
+/** 把一块包成带标签的上下文块；update 是对同名块的替换。 */
+function renderBlock(name, body, mode) {
+  const head = mode === "update" ? `<softlet:update kind="${name}">` : `<softlet:${name}>`;
+  const tail = mode === "update" ? "</softlet:update>" : `</softlet:${name}>`;
+  return `${head}\n${body}\n${tail}`;
 }
 
-module.exports = { buildSystemPrompt, buildContext };
+/**
+ * 当前上下文块（身份、约定、工具目录），按装载顺序。名称与 node 宿主细胞的
+ * 上下文块一致（cell_identity / project_instructions / tool_catalog）。
+ * env 由宿主传入（cellDir/dataDir/vaultDir/name/ids），tools 来自工具注册表。
+ */
+function buildBlocks(env, tools) {
+  const blocks = [];
+  blocks.push({ name: "cell_identity", body: identityBlock(env) });
+  const instructions = projectInstructionsBlock(env);
+  if (instructions) blocks.push({ name: "project_instructions", body: instructions });
+  blocks.push({
+    name: "tool_catalog",
+    body: toolCatalogBlock(tools),
+    names: tools.map((tool) => tool.name)
+  });
+  return blocks;
+}
+
+/** 块正文的摘要：块身份只看正文，不看标签。 */
+function blockDigest(body) {
+  return crypto.createHash("sha256").update(body).digest("hex");
+}
+
+module.exports = { buildSystemPrompt, buildBlocks, renderBlock, blockDigest };

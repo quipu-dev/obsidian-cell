@@ -201,15 +201,36 @@ async function main() {
     }
   };
   await cell.sendUser("列目录");
-  await waitFor(() => !cell.running && cell.records().some((r) => r.t === "turn/end" && r.status === "done"), 8000, "turn1 done");
+  await waitFor(() => !cell.running && cell.records().some((r) => r.type === "turn/end" && r.data.status === "done"), 8000, "turn1 done");
   {
     const records = cell.records();
-    const tool = records.find((r) => r.t === "message/tool");
+    const tool = records.find((r) => r.type === "message/tool");
     check("回合运行并调用 ls 工具", () => {
-      assert(tool && tool.name === "ls", "应当有 ls 工具记录");
-      assert(String(tool.text).includes("src/"), "ls 输出应包含 src/");
-      assert.strictEqual(records.filter((r) => r.t === "message/assistant").pop().text, "完成：已列出目录");
-      assert(records.some((r) => r.t === "turn/request" && Array.isArray(r.seqs) && r.seqs.length === 0));
+      assert(tool && tool.data.name === "ls", "应当有 ls 工具记录");
+      assert(String(tool.data.text).includes("src/"), "ls 输出应包含 src/");
+      assert.strictEqual(records.filter((r) => r.type === "message/assistant").pop().data.text, "完成：已列出目录");
+      assert(records.some((r) => r.type === "turn/request" && Array.isArray(r.data.seqs) && r.data.seqs.length === 0));
+      const call = records.find((r) => r.type === "tool/call");
+      const result = records.find((r) => r.type === "tool/result");
+      assert(call && call.data.name === "ls" && call.data.toolCallId === "call_ls_1", "应当有 tool/call 记录");
+      assert(result && result.data.ok === true && result.data.toolCallId === "call_ls_1", "应当有 tool/result 记录");
+      assert(records.some((r) => r.type === "usage" && r.data.total === 15), "应当有 usage 记录");
+      assert(records.some((r) => r.type === "session/title"), "第一个回合应当写入会话标题");
+    });
+  }
+  {
+    const sessionFile = path.join(dataDir, "sessions", cell.sessionId, "session.jsonl");
+    const lines = fs.readFileSync(sessionFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const pointer = fs.readFileSync(path.join(dataDir, "sessions", "current"), "utf8").trim();
+    check("会话文件是 node 宿主格式：header + {type,seq,time,data}", () => {
+      assert.strictEqual(lines[0].type, "session");
+      assert.strictEqual(lines[0].format, "01M9G0FKZQBHMSQ8QB0W9TFJ1C");
+      assert.strictEqual(lines[0].id, cell.sessionId);
+      assert.strictEqual(pointer, cell.sessionId);
+      assert(
+        lines.slice(1).every((r) => typeof r.type === "string" && typeof r.seq === "number" && typeof r.time === "number" && r.data && typeof r.data === "object"),
+        "每条记录都应当是 {type, seq, time, data}"
+      );
     });
   }
 
@@ -235,27 +256,26 @@ async function main() {
   await new Promise((resolve) => setTimeout(resolve, 60));
   const steerResult = cell.steer("插一句");
   assert(steerResult.ok, "运行中应当能插话");
-  await waitFor(() => !cell.running && cell.records().some((r) => r.t === "turn/end" && r.status === "done"), 8000, "turn2 done");
+  await waitFor(() => !cell.running && cell.records().some((r) => r.type === "turn/end" && r.data.status === "done"), 8000, "turn2 done");
   {
     const records = cell.records();
-    const request = records.filter((r) => r.t === "turn/request").pop();
-    const steerRecord = records.find((r) => r.t === "message/user" && r.steer === true);
+    const request = records.filter((r) => r.type === "turn/request").pop();
+    const steerRecord = records.find((r) => r.type === "message/user" && r.data.steer === true);
     check("回合中插话在下一请求送达", () => {
       assert(steerRecord, "应当有 steer 标记的用户记录");
-      assert(request && Array.isArray(request.seqs) && request.seqs.includes(steerRecord.seq), "turn/request.seqs 应带上插话 seq");
-      assert.strictEqual(records.filter((r) => r.t === "message/assistant").pop().text, "收到插话");
+      assert(request && Array.isArray(request.data.seqs) && request.data.seqs.includes(steerRecord.seq), "turn/request.data.seqs 应带上插话 seq");
+      assert.strictEqual(records.filter((r) => r.type === "message/assistant").pop().data.text, "收到插话");
     });
   }
 
   // ---- 3. 崩溃续跑：未闭合回合 ----
   cell.newSession();
   const crashSession = cell.sessionId;
-  cell.sessions.append(crashSession, { t: "session/prompt", text: cell.systemPrompt });
-  cell.sessions.append(crashSession, { t: "message/user", text: "续跑测试" });
-  cell.sessions.append(crashSession, { t: "turn/start", turnId: "turn_crash_1" });
-  cell.sessions.append(crashSession, { t: "turn/request", turnId: "turn_crash_1", seqs: [] });
-  cell.sessions.append(crashSession, {
-    t: "message/assistant",
+  cell.sessions.append(crashSession, "session/prompt", { text: cell.systemPrompt });
+  cell.sessions.append(crashSession, "message/user", { text: "续跑测试" });
+  cell.sessions.append(crashSession, "turn/start", { turnId: "turn_crash_1" });
+  cell.sessions.append(crashSession, "turn/request", { turnId: "turn_crash_1", seqs: [] });
+  cell.sessions.append(crashSession, "message/assistant", {
     turnId: "turn_crash_1",
     text: "",
     toolCalls: [{ id: "call_fake_1", name: "ls", arguments: {} }],
@@ -274,14 +294,15 @@ async function main() {
   };
   const cell2 = new Cell(options);
   await cell2.ready;
-  await waitFor(() => !cell2.running && cell2.records().some((r) => r.t === "turn/end" && r.status === "done" && r.turnId === "turn_crash_1"), 8000, "resume done");
+  await waitFor(() => !cell2.running && cell2.records().some((r) => r.type === "turn/end" && r.data.status === "done" && r.data.turnId === "turn_crash_1"), 8000, "resume done");
   {
     const records = cell2.records();
     check("崩溃留下的未闭合回合被标记并续跑", () => {
       assert(resumedSeen, "续跑请求应带「结果未知」工具结果");
-      assert(records.some((r) => r.t === "turn/interrupt" && r.reason === "crash"));
-      assert(records.some((r) => r.t === "turn/resume" && r.mode === "auto"));
-      assert.strictEqual(records.filter((r) => r.t === "message/assistant").pop().text, "续跑完成");
+      assert(records.some((r) => r.type === "turn/interrupt" && r.data.reason === "crash"));
+      assert(records.some((r) => r.type === "turn/resume" && r.data.mode === "auto"));
+      assert(records.some((r) => r.type === "tool/result" && r.data.toolCallId === "call_fake_1" && r.data.ok === false), "未配对调用应补一条失败的工具结果");
+      assert.strictEqual(records.filter((r) => r.type === "message/assistant").pop().data.text, "续跑完成");
     });
   }
 
@@ -306,17 +327,17 @@ async function main() {
     const vm1 = cell2.viewModel();
     check("停止后可标记为可继续", () => {
       assert.strictEqual(vm1.canContinue, true, "停止后 canContinue 应为 true");
-      const end = cell2.records().filter((r) => r.t === "turn/end").pop();
-      assert(end && end.reason === "user");
+      const end = cell2.records().filter((r) => r.type === "turn/end").pop();
+      assert(end && end.data.reason === "user");
     });
   }
   assert(cell2.continueTurn(), "continueTurn 应成功");
-  await waitFor(() => !cell2.running && cell2.records().some((r) => r.t === "turn/end" && r.status === "done" && r.reason === undefined), 8000, "continue done");
+  await waitFor(() => !cell2.running && cell2.records().some((r) => r.type === "turn/end" && r.data.status === "done" && r.data.reason === undefined), 8000, "continue done");
   {
     const records = cell2.records();
     check("手动继续续跑同一回合", () => {
-      assert(records.some((r) => r.t === "turn/resume" && r.mode === "manual" && r.reason === "user"));
-      assert.strictEqual(records.filter((r) => r.t === "message/assistant").pop().text, "继续完成");
+      assert(records.some((r) => r.type === "turn/resume" && r.data.mode === "manual" && r.data.reason === "user"));
+      assert.strictEqual(records.filter((r) => r.type === "message/assistant").pop().data.text, "继续完成");
     });
   }
 

@@ -23,5 +23,5 @@
 - 同一 vault 里可以同时有多个 cell 插件（各自独立闭包、独立记忆）；不要互相 require，也不要共享状态文件。
 - 新建 cell 用 `node tools/cell-new.js <target> [--name name] [--vault vaultDir] [--copy]`；契约检查 `tools/cell-check.js`；脱离验证 `tools/cell-detach.js`；离线冒烟 `tools/smoke.js`；边界检查 `tools/check-boundary.js`。
 - 回滚（`rollback`）是用户动作（命令 / 设置按钮），不是模型工具；每次成功 boot/apply 都会把生效的 `src/` 快照进 `dataDir/generations/<n>/`（保留 3 代）。
-- 回合中用户的补充是插话（`message/user` 带 `steer: true`，投影成 `<softlet:interjection>`）；`turn/request.seqs` 记下这次请求带走了哪些插话。
+- 回合中用户的补充是插话（`message/user` 的 `data.steer: true`，投影成 `<softlet:interjection>`）；`turn/request` 的 `data.seqs` 记下这次请求带走了哪些插话。
 - 停止的回合可用「继续」手动续跑（`turn/resume manual`）；不要在源码里把自动续跑范围扩到 user/error 之外。
