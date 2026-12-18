@@ -35,7 +35,8 @@ vault 的 `.gitignore` 加一行 `.softlet/`，同步工具也排除它：那是
 - `src/shell/`：harness 外壳：`index.js`（面板骨架与 tab）、`turns.js`、`transcript.js`、`tool-view.js`、`usage.js`、`jobs.js`、`jobs-pane.js`、`sessions.js`、`settings.js`、`shell.css`。
 - `src/stage/`：页面正文：`App.js`（默认空）、`stage.css`。
 - `src/boot.js`：可变源码入口（适配层每次加载/换代都从这里 require）。
-- `catalog/`：能力地图；`AGENTS.md`：本细胞约定；`docs/design.md`：设计稿。
+- `docs/`：`whitepaper.md`（白皮书：性质与不可让渡的边界）、`cell.md`（运行契约）、`design.md`（形态决策与机制）、`horizontal-migration.md`（水平迁移流程）、`adr/`（决策记录，文件名是 ULID）。
+- `catalog/`：能力地图；`AGENTS.md`：本细胞约定。
 - `tools/`：`cell-new.js`（从模板铸新 cell 并装进 vault）、`cell-check.js`（契约检查，`--live` 经 CDP 探活）、`shell-test.js`（外壳纯函数与转录渲染的离线测试）、
   `cell-detach.js`（复制到新 vault 证明脱离）、`smoke.js`（无 Obsidian 的离线冒烟）、`check-boundary.js`。
 
@@ -69,6 +70,10 @@ node tools/smoke.js                                                     # 离线
 | 记忆（会话/附件/日志/jobs，被 ignore） | `<vault>/.softlet/<manifest.id>/` |
 | 用户数据（笔记） | `<vault>` 其余部分，不是任何 cell 的闭包 |
 | 模型与密钥（机器级） | `<home>/.config/softlet/` |
+
+## 验证
+
+`node tools/cell-check.js`、`node tools/adr-check.js`、`node tools/check-boundary.js`、`node tools/shell-test.js`、`node tools/smoke.js`（覆盖范围见 `catalog/dev-tools.md`）。
 
 ## 自改回路
 

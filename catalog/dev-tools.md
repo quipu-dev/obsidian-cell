@@ -1,4 +1,4 @@
-description: 细胞的开发与验收工具：新建 cell（cell-new）、契约检查（cell-check）、脱离验证（cell-detach）、离线冒烟（smoke）、外壳离线测试（shell-test）、边界检查（check-boundary）。
+description: 细胞的开发与验收工具：新建 cell（cell-new）、契约检查（cell-check）、脱离验证（cell-detach）、离线冒烟（smoke）、外壳离线测试（shell-test）、边界检查（check-boundary）、决策记录检查（adr-check）。
 
 # 开发工具（tools/）
 
@@ -15,3 +15,4 @@ description: 细胞的开发与验收工具：新建 cell（cell-new）、契约
 - `node tools/shell-test.js`：无 Obsidian 的外壳测试（极简 DOM stub）：回合投影、折叠与增量渲染、
   用量投影、任务辅助函数、会话搜索、工具行分段、附件存储与图片投影。
 - `node tools/check-boundary.js`：单独的 stage/shell 边界检查（apply 时同一份实现）。
+- `node tools/adr-check.js [root]`：决策记录检查（`docs/adr/` 的文件名 ULID、日期与文件名一致、状态与标题、`ADR-<末八位>` 引用都能解析、无旧式编号引用）。

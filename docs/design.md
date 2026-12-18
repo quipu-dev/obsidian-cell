@@ -2,6 +2,8 @@
 
 本文件记录形态决策、不显然的约束与边界。系统状态以代码、`AGENTS.md` 与 `README.md` 为准。
 
+文档层级：`docs/whitepaper.md` 规定性质与不可让渡的边界；`docs/cell.md` 是本实现的运行契约；本文件记录形态决策与机制；`docs/adr/` 记录具体决定（约束、选了什么、代价）；`docs/horizontal-migration.md` 是跨树搬能力的流程。
+
 ## 0. 形态
 
 一个 cell = 一个 Obsidian 插件目录 = 一个可复制闭包：
@@ -38,23 +40,12 @@
 
 ## 1. 已决定的问题
 
-| 问题 | 决定 | 理由 |
-|---|---|---|
-| 多文件源码还是 bundle？ | **纯 CommonJS 多文件，无构建** | `createRequire` 直接从插件目录加载 `src/`；源码即运行代码，apply 不需要工具链，也没有产物体积 × N 的问题；模块间用相对 `require('./x.js')`，`obsidian` 模块由适配层作为对象传入（Node 的 require 不认识 `obsidian`） |
-| 构建/自检子进程？ | **进程内**：`vm.Script` 语法校验 + 清 require 缓存后 require 自检 | 渲染进程里不能依赖系统 `node`；`ELECTRON_RUN_AS_NODE=1 process.execPath` 在 Obsidian 上会重入应用并崩溃；`shell` 工具仍可任意起子进程 |
-| apply 是重载插件还是换代？ | **进程内模块换代**：清缓存 → require 新模块图 → 建新 Cell → init 通过才换 | 保留旧实例做运行期回滚（require 失败时恢复缓存，旧 Cell 继续服务）；不打断 Obsidian 视图；也不用 `disablePlugin/enablePlugin`（免 UI 抖动） |
-| 自改生效与在途回合 | **交接 + 至多一次续跑** | 回合循环：tool result → `turn/end interrupted reload` → 适配层 swap → 新 Cell `init` 看到它，追加 notice + `turn/resume`，重新进入模型请求 |
-| 记忆放哪 | `<vault>/.softlet/<plugin-id>/` | vault 内、被 git/同步 ignore、Obsidian 不索引点目录；闭包与实例状态分开；一个 ignore 点覆盖 N 个 cell |
-| vault 访问 | 相对路径 = 闭包根；绝对路径任意；vault 路径写进 `cell_identity` 上下文块 | OS 权限是唯一边界 + 软约定；笔记是用户数据不是闭包 |
-| 身份保护 | `manifest.json` / `agent.json` 的 `id` 字段写入会被工具拒绝 | 改 id 等于换个体/换安装；身份只在铸造/安装时确定 |
-| 面板 UI | 纯 DOM + Obsidian `MarkdownRenderer`，不引 React/打包 | 零构建；markdown 原生渲染；样式由 `ctx.loadCss` 注入 `<style>`（`tokens.css` 与各自区域的 css），改样式 apply 即生效 |
-| 模型请求 | Node `http`/`https` 手写 SSE，不用渲染进程 `fetch` | 渲染进程 fetch 会被 CORS preflight 挡掉（`app://obsidian.md`）；Node 请求无此限制 |
-| 模型配置 | 完全沿用 `<home>/.config/softlet` 三层解析；cell 的 `config.json` 可选完整 pin | 与主 cell 同一契约；密钥永不进 vault；machine default 选不到时 fail closed |
-| 提示词 | 系统提示词冻结成 `session/prompt`；身份/约定/工具目录各是一条 `message/context` 块（`data.block` + `mode load|update|event` + 正文 `digest` 判更新，替换时带集合变化摘要）；系统提示词本身投影成最前面的 `system_prompt` 上下文块 | 上下文变更追加记录而非重写前缀；块名与 node 宿主细胞一致 |
-| 会话格式 | 与 node 宿主细胞同一个线格式（`@softlet/session` 的格式 id）：header 行 + `{type, seq, time, data}`；`sessions/<id>/session.jsonl` + `sessions/current` | 外部观测站（cellwright 的四视图会话检查器、指标与转录）读同一份文件，不再有第二个解析器；词表破坏性变更时铸新格式 id，旧会话不迁移 |
-| 多 cell | 一个 cell 一个插件目录；不共享内核、不做管理器/加载器；注册项一律带 pluginId 前缀 | 复制目录即复制个体；跨 cell 只经 vault 数据耦合（同 vault 复制需铸新 id 与新记忆目录） |
-| 分发 | 侧载：符号链接或复制目录到 `.obsidian/plugins/<id>/`；不进社区商店 | 商店升级会覆盖被自改过的源码，审核也不接受运行期改写并加载自身代码的形态 |
-| 后台任务 | `JobService` 归适配层持有（跨 apply 存活）；被 wait 过的任务结算不重复通知模型 | 热替换不结束任务；未等待的任务结束时写 `<softlet:event kind="job">` |
+形态决策记录在 [`docs/adr/`](adr/README.md)（一条决定一个文件，文件名是 ULID，引用写 `ADR-<末八位>`）：
+
+- 全部：`rg -n "^# " docs/adr`
+- 状态：`rg -n "^- 状态：" docs/adr`
+
+本文件后文描述这些决定落成的机制。
 
 ## 2. 关键机制
 

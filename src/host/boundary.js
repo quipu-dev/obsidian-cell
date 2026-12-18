@@ -1,7 +1,7 @@
 /**
  * stage / shell 二分边界的机器检查。
  *
- * 规则（与主仓 ADR-MJYW513X 同构）：
+ * 规则（ADR-491XW1PQ）：
  *   1. 依赖单向：stage 与 shell 互不 import，也不能 import host 内部模块或 src/ 下的其他文件；
  *      它们只依赖 Node 内置模块与注入的 ctx。
  *   2. 主题归 token：shell/stage 的 css 只消费 tokens.css 里定义的 --cell-*，不得出现 :root 或
