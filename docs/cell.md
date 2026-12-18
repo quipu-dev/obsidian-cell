@@ -1,17 +1,34 @@
 # Cell 契约（obsidian-cell）
 
-白皮书记录性质（[`docs/whitepaper.md`](whitepaper.md)）；本文件记录这个实现的运行契约：一个 Obsidian 插件目录就是一个细胞（可复制闭包），能在 Obsidian 里热替换自己的源码。形态决策与不显然的机制在 [`docs/design.md`](design.md)；具体决定的记录在 [`docs/adr/`](adr/README.md)；能力地图在 `catalog/`。
+白皮书记录性质（[`docs/whitepaper.md`](whitepaper.md)）；本文件记录这个实现的运行契约：一个 Obsidian 插件目录就是一个细胞（可复制闭包），能在 Obsidian 里热替换自己的源码。具体决定的记录在 [`docs/adr/`](adr/README.md)；能力地图在 `catalog/`。
 
 ## 目录
 
-- `manifest.json` / `agent.json`：Obsidian 插件清单与细胞清单（见下节）。
-- `main.js`：适配层（启动层）：注册两个视图、命令与设置页，解析路径，注入 `ctx`，载入 `src/`，编排 `apply` 与换代。唯一不可热换的文件。
-- `src/`：可变源码（纯 CommonJS，无构建步骤）：`boot.js`（入口）、`host/`（宿主与协议）、`shell/`（面板）、`stage/`（页面正文）、`tokens.css`（唯一调色板定义处）。
-- `docs/`：本文件、白皮书、形态设计、迁移流程；`catalog/`：能力地图；`tools/`：开发与验收脚本；`AGENTS.md`：agent 约定；`README.md`：安装与总览。
-- 记忆与运行痕迹（不在闭包内）：`<vault>/.softlet/<plugin-id>/` —— `sessions/`、`attachments/`、`jobs/`、`generations/`、`run.json`、`host-state.json`（布局见 `docs/design.md` §0）。
-- 机器级配置：`<home>/.config/softlet/`（`models.json` / `settings.json` / `credentials.env`）；`config.json`（可选，gitignored）：本 cell 的完整 model pin。
+一个 cell = 一个 Obsidian 插件目录 = 一个可复制闭包。布局（`<plugin-id>` 即 `manifest.id`）：
 
-具体文件清单看目录本身（`ls`）。
+```
+<vault>/
+├── .obsidian/plugins/<plugin-id>/      ← 闭包（本目录；可复制、可进 git、可当模板）
+│   ├── manifest.json / agent.json      ← 身份（铸造后不变）
+│   ├── main.js                         ← 适配层 / 启动层：注册视图/命令/设置、解析路径、注入 ctx、编排 apply
+│   ├── src/                            ← tokens.css、boot.js、host/、shell/、stage/
+│   ├── catalog/ docs/ tools/           ← 能力地图、文档、开发与验收脚本
+│   └── AGENTS.md / README.md
+├── .softlet/                           ← 整个目录被 git 与同步 ignore
+│   └── <plugin-id>/
+│       ├── sessions/<id>/session.jsonl ← 会话记忆（header + {type,seq,time,data}，只增不改）
+│       ├── sessions/current            ← 当前会话 id（一行文本）
+│       ├── jobs/*.log                  ← 后台任务完整日志
+│       ├── attachments/                ← 图片附件（sha256 内容寻址、不可变）
+│       ├── generations/<n>/src/        ← 生效源码的代级快照（保留最近 3 代）
+│       ├── run.json                    ← 活性与代号心跳（由 main.js 写）
+│       └── host-state.json             ← 上次生效的源码摘要、启动层摘要、代号
+└── 笔记/…                              ← 用户数据，不是任何 cell 的闭包
+```
+
+- 机器级配置在 `<home>/.config/softlet/`（`models.json` / `settings.json` / `credentials.env`）；`config.json`（可选，gitignored）是本 cell 的完整 model pin。这些都不在闭包里。
+- 不可改的基底：Obsidian 桌面版（Electron，渲染进程内嵌 Node）与上面的机器级配置；闭包里没有 `node_modules`、没有构建步骤。
+- 具体文件清单看目录本身（`ls`）。
 
 ## 清单
 
@@ -64,7 +81,7 @@
 - 活性与持久状态：`run.json` 心跳（每 5 秒；字段与 stale 判据见 [`catalog/runtime-status.md`](../catalog/runtime-status.md)）；`host-state.json` 记上次生效的源码摘要、启动层摘要与当前代号。
 - 没有端口、HTTP 接口、构建步骤或文件监听；外部读文件看 `run.json` 与 `sessions/`。
 
-决策与失败边界见 [`docs/design.md`](design.md) §2.1–2.2、§4；能力条目 [`catalog/apply.md`](../catalog/apply.md)。
+决策见 [`docs/adr/`](adr/README.md)（例如 ADR-J75MM29T、ADR-58CDW4X1）；能力条目 [`catalog/apply.md`](../catalog/apply.md)。
 
 ## 提示词与上下文块
 
@@ -109,7 +126,26 @@
 - 安装：目录放进（或符号链接到）`<vault>/.obsidian/plugins/<plugin-id>/`，在 Obsidian 设置里启用；vault 的 `.gitignore` 加 `.softlet/`。
 - 脱离：`tools/cell-detach.js <newVaultDir>` 把闭包复制成独立 vault 的插件目录（不带记忆、同身份），并校验文本里不再出现源路径。
 - 多 cell：同一 vault 可有多个 cell 插件（各自 manifest id 与记忆目录）；互不 require、不共享状态文件。
-- 能力迁移见 [`docs/horizontal-migration.md`](horizontal-migration.md)；换格式与重铸见 [`docs/design.md`](design.md) §2.6。
+- 能力迁移见 [`docs/horizontal-migration.md`](horizontal-migration.md)。
+
+### 换格式与重铸
+
+会话词表或闭包形状有破坏性变化（换了会话格式、改了记忆布局、`main.js` 启动层变了）时，**不迁移旧会话**：
+
+1. 删掉实验区的实例：测试 vault 里的插件目录（符号链接或副本）与它们的记忆目录 `<vault>/.softlet/<plugin-id>/`；
+2. 用 `tools/cell-new.js` 从种子重新铸（`--vault <vault>` 默认装符号链接进 `.obsidian/plugins/`）——peer 得到新 id 与新记忆目录；
+3. 种子本体装进测试 vault 的方式是符号链接（`ln -s <种子目录> <vault>/.obsidian/plugins/<plugin-id>`）；重新启用插件或重开测试 vault 即可，不需要旧记忆。
+
+真实 vault 里的 cell 有自己的更新与记忆，不在这条流程里；它的旧会话同样不迁移（格式变了 `openSession` 会拒绝，检查器照常只读显示）。
+
+## 限制与边界
+
+- 启动层 `main.js`（与 Obsidian 的 Plugin 类）不可热换：改它要重新启用插件；`apply` 以 `bootChanged` 提示。
+- 插件加载失败时细胞内的 agent 循环不可用：恢复靠外部读源码与日志修好（或 `git checkout -- <file>` 回到基线）后重新启用——这是细胞的外部修复通道。
+- `vm.Script` 语法检查在渲染进程可能触发 Node 的 deprecation 警告；Electron 若移除 `vm`，要换校验实现（ADR-E6KJZ7S5）。
+- 渲染进程的 `fetch` 受 CORS 限制；模型请求走 Node `http`/`https`（ADR-9CB7DXM8）。
+- `shell` / `job` 以当前 OS 用户权限运行，没有沙箱；模型读到的 vault 笔记内容也会进入上下文。
+- 不搬 node 宿主的 HTTP 端口、`/api/*`、SSE、`/api/restart`、`/health` 与契约接口、`dist/` 构建、`start.js` 启动器与多实例端口管理：Obsidian 宿主与适配层承担对应角色（ADR-5NZFNEY8）。
 
 ## 验证
 

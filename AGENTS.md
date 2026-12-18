@@ -18,7 +18,7 @@
 - 不要改 `manifest.json` / `agent.json` 的 `id`（工具层会拒绝）：身份只在外部铸造或安装时确定。
 - 密钥只在环境变量或 `<home>/.config/softlet/credentials.env`；模型默认值在 `<home>/.config/softlet`；
   `config.json`（gitignored）可放完整 model pin。
-- 文档：`docs/whitepaper.md` 规定性质；`docs/cell.md` 是运行契约；`docs/adr/` 是决策记录（约束、选了什么、代价）；`docs/design.md` 是形态决策与机制；`docs/horizontal-migration.md` 是跨树搬能力的流程。改代码前先读相关那条（ADR 用 `ADR-<末八位>` 引用，`node tools/adr-check.js` 校验）。
+- 文档：`docs/whitepaper.md` 规定性质；`docs/cell.md` 是运行契约；`docs/adr/` 是决策记录（约束、选了什么、代价）；`docs/horizontal-migration.md` 是跨树搬能力的流程。改代码前先读相关那条（ADR 用 `ADR-<末八位>` 引用，`node tools/adr-check.js` 校验）。
 - 文档只写当前状态（不写变化叙述与能从代码/工具读出的计数）；能力变动与 `catalog/` 同一次提交（见上一条）。
 - 新增能力放 `src/`，能力变动同时在 `catalog/` 加或改条目。
 - 验证：`node tools/cell-check.js`、`node tools/adr-check.js`、`node tools/check-boundary.js`、`node tools/shell-test.js`、`node tools/smoke.js`（覆盖范围见 `catalog/dev-tools.md`）。

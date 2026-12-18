@@ -73,7 +73,7 @@ function identityBlock(env) {
     "- 入口：main.js（启动层，Obsidian 加载；不被 apply 热换）",
     "- 源码：src/ 下（纯 CommonJS，无构建步骤；改完 apply 即热换）：host/ 宿主与协议、shell/ harness 外壳、stage/ 页面正文",
     "- 界面二分：src/stage/App.js 是这个细胞自己的页面（默认空）；src/shell/ 是对话面板外壳；样式 token 只在 src/tokens.css",
-    "- 文档：`docs/whitepaper.md` 规定性质；`docs/cell.md` 是运行契约；`docs/adr/` 是决策记录（约束、选了什么、代价）；`docs/design.md` 是形态决策与机制；`docs/horizontal-migration.md` 是迁移流程；改代码前先读相关那条",
+    "- 文档：`docs/whitepaper.md` 规定性质；`docs/cell.md` 是运行契约；`docs/adr/` 是决策记录（约束、选了什么、代价）；`docs/horizontal-migration.md` 是迁移流程；改代码前先读相关那条",
     "- 目录契约：manifest.json / agent.json / src / catalog / AGENTS.md / tools / docs"
   ].join("\n");
 }
