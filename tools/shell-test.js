@@ -151,8 +151,8 @@ const sampleRecords = [
   rec(1, "message/context", { block: "cell_identity", mode: "load", text: "上下文" }),
   rec(2, "message/user", { text: "列目录" }),
   rec(3, "turn/start", { turnId: "t1" }),
-  rec(4, "message/assistant", { text: "", reasoning: "想一想", toolCalls: [{ id: "c1", name: "ls", arguments: {} }] }),
-  rec(5, "tool/result", { toolCallId: "c1", name: "ls", ok: true, preview: "src/\nREADME.md" }),
+  rec(4, "message/assistant", { text: "", reasoning: "想一想", toolCalls: [{ id: "c1", name: "read", arguments: {} }] }),
+  rec(5, "tool/result", { toolCallId: "c1", name: "read", ok: true, preview: "src/\nREADME.md" }),
   rec(6, "message/assistant", { text: "目录里有两个条目" }),
   rec(7, "usage", { input: 100, output: 20, total: 120 }),
   rec(8, "turn/end", { turnId: "t1", status: "done" })
@@ -166,7 +166,7 @@ check("回合分组：先有装载上下文回合，再是一个用户回合", (
   assert.strictEqual(projection[0].user, "列目录");
   assert.strictEqual(projection[0].status, "done");
   assert.strictEqual(projection[0].steps, 1);
-  assert.deepStrictEqual(projection[0].tools, ["ls"]);
+  assert.deepStrictEqual(projection[0].tools, ["read"]);
 });
 check("回合内部顺序：思考、工具、答案", () => {
   const kinds = projection[0].pieces.map((p) => (p.kind === "row" ? `row:${p.row.kind}` : `${p.kind}`));
@@ -288,7 +288,7 @@ check("崩溃中断：已结束回合里未结算的工具标为失败", () => {
   const records = [
     rec(1, "message/user", { text: "开始" }),
     rec(2, "turn/start", { turnId: "t1" }),
-    rec(3, "message/assistant", { text: "", toolCalls: [{ id: "c1", name: "ls", arguments: {} }] }),
+    rec(3, "message/assistant", { text: "", toolCalls: [{ id: "c1", name: "read", arguments: {} }] }),
     rec(4, "turn/interrupt", { turnId: "t1", reason: "crash" })
   ];
   const list = turns.groupTurns(records, false);

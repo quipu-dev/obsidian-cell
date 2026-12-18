@@ -72,10 +72,6 @@ function inputSections(name, args) {
       if (typeof args.newString === "string") out.push({ label: "替换后", kind: "code", text: args.newString });
       return out;
     }
-    case "ls": {
-      const path = stringOf(args.path);
-      return path === undefined ? [] : [meta("路径", path)];
-    }
     case "shell": {
       const out = [];
       const command = stringOf(args.command);

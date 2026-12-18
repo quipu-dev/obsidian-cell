@@ -8,7 +8,7 @@ description: 细胞的开发与验收工具：新建 cell（cell-new）、契约
 - `node tools/cell-check.js [cellDir] [--live] [--obsidian url]`：必需文件、身份一致（`manifest.id = softlet-<agent.id 前 8 位>`、`main.js` 的 `PLUGIN_ID`）、语法、边界、catalog description；`--live` 经 CDP 验证插件已加载、`loadError` 为空、cell 就绪。
 - `node tools/cell-detach.js <newVaultDir> [--cell dir]`：把 cell 复制成新 vault 的插件目录（同 id、无记忆），
   校验契约与「文本里没有源路径引用」，证明脱离源位置也能活。
-- `node tools/smoke.js`：无 Obsidian 的离线冒烟（本地 stub 模型服务器）：真实回合 + `ls` 工具、
+- `node tools/smoke.js`：无 Obsidian 的离线冒烟（本地 stub 模型服务器）：真实回合 + `read` 工具、
   上下文块（最新声明、`<softlet:machine>`/`<softlet:cell>` 标签、工具目录 names 与 change）、
   会话文件是 node 宿主格式、回合中插话、图片附件 image_url、后台任务 event 记录、崩溃未闭合回合续跑、
   停止后手动继续、热替换续跑 notice 为 silent。

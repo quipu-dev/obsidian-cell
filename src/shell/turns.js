@@ -12,7 +12,6 @@ const TOOL_TITLES = {
   read: "读取",
   write: "写入",
   edit: "编辑",
-  ls: "列表",
   shell: "命令",
   job: "任务",
   apply: "应用"
@@ -101,7 +100,6 @@ function toolSummary(name, args) {
     case "read":
     case "write":
     case "edit":
-    case "ls":
       return asString(record.path) ?? ".";
     case "shell": {
       const command = asString(record.command) ?? "";

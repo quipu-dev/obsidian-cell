@@ -196,25 +196,25 @@ async function main() {
   stub.state.handler = ({ body, replyText, replyToolCall }) => {
     const messages = body.messages || [];
     if (lastRole(messages) === "tool") {
-      replyText("完成：已列出目录");
+      replyText("完成：已读取文件");
     } else {
-      replyToolCall("call_ls_1", "ls", {});
+      replyToolCall("call_read_1", "read", { path: "README.md" });
     }
   };
-  await cell.sendUser("列目录");
+  await cell.sendUser("读一下 README");
   await waitFor(() => !cell.running && cell.records().some((r) => r.type === "turn/end" && r.data.status === "done"), 8000, "turn1 done");
   {
     const records = cell.records();
     const tool = records.find((r) => r.type === "message/tool");
-    check("回合运行并调用 ls 工具", () => {
-      assert(tool && tool.data.name === "ls", "应当有 ls 工具记录");
-      assert(String(tool.data.text).includes("src/"), "ls 输出应包含 src/");
-      assert.strictEqual(records.filter((r) => r.type === "message/assistant").pop().data.text, "完成：已列出目录");
+    check("回合运行并调用 read 工具", () => {
+      assert(tool && tool.data.name === "read", "应当有 read 工具记录");
+      assert(String(tool.data.text).includes("obsidian-cell"), "read 输出应包含 README 内容");
+      assert.strictEqual(records.filter((r) => r.type === "message/assistant").pop().data.text, "完成：已读取文件");
       assert(records.some((r) => r.type === "turn/request" && Array.isArray(r.data.seqs) && r.data.seqs.length === 0));
       const call = records.find((r) => r.type === "tool/call");
       const result = records.find((r) => r.type === "tool/result");
-      assert(call && call.data.name === "ls" && call.data.toolCallId === "call_ls_1", "应当有 tool/call 记录");
-      assert(result && result.data.ok === true && result.data.toolCallId === "call_ls_1", "应当有 tool/result 记录");
+      assert(call && call.data.name === "read" && call.data.toolCallId === "call_read_1", "应当有 tool/call 记录");
+      assert(result && result.data.ok === true && result.data.toolCallId === "call_read_1", "应当有 tool/result 记录");
       assert(records.some((r) => r.type === "usage" && r.data.total === 15), "应当有 usage 记录");
       assert(records.some((r) => r.type === "session/title"), "第一个回合应当写入会话标题");
     });
@@ -241,8 +241,9 @@ async function main() {
       assert(project.includes('<softlet:cell path="') && project.includes("</softlet:cell>"), "本细胞约定应包在 <softlet:cell> 里");
       const tools = byName.get("tool_catalog").data;
       assert(tools.text.includes("工具由接口提供，调用方式见每个工具自己的描述。"), "工具目录应有固定开头");
-      assert(tools.text.includes("- ls：") && tools.text.includes("怎么用："), "工具目录应列出工具与使用规矩");
-      assert(Array.isArray(tools.names) && tools.names.includes("ls") && tools.names.includes("apply"), "工具目录应记下 names 集合");
+      assert(tools.text.includes("- read：") && tools.text.includes("怎么用："), "工具目录应列出工具与使用规矩");
+      assert(Array.isArray(tools.names) && tools.names.includes("read") && tools.names.includes("apply"), "工具目录应记下 names 集合");
+      assert(!tools.names.includes("ls"), "ls 工具应已去掉");
     });
   }
   {
@@ -403,7 +404,7 @@ async function main() {
   cell.sessions.append(crashSession, "message/assistant", {
     turnId: "turn_crash_1",
     text: "",
-    toolCalls: [{ id: "call_fake_1", name: "ls", arguments: {} }],
+    toolCalls: [{ id: "call_fake_1", name: "read", arguments: { path: "README.md" } }],
     model: "stub-model"
   });
   cell.dispose("unload");

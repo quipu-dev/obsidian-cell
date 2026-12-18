@@ -95,7 +95,7 @@
 
 ### 2.4 工具面
 
-`read` / `write` / `edit` / `ls` / `shell` / `job` / `apply`（实现在 `src/host/tools.js`）。
+`read` / `write` / `edit` / `shell` / `job` / `apply`（实现在 `src/host/tools.js`）。
 相对路径从插件根（闭包）算起，绝对路径原样使用。`shell` 超过前台预算（60 秒）自动成为后台任务并返回
 job id；尺寸上限与前台预算在同文件顶部常量。
 
@@ -142,7 +142,7 @@ job id；尺寸上限与前台预算在同文件顶部常量。
 - `cell-detach.js`：把 cell 复制成新 vault 的插件目录（保留同一身份、不带记忆），校验契约并确认文本里
   不再出现源路径，证明脱离源位置能活。
 - `smoke.js`：无 Obsidian 的离线冒烟（本地 stub `/chat/completions` 服务器 + 临时 cell 副本 + 环境变量
-  指向临时 `SOFTLET_CONFIG_HOME`）：真实回合调用 `ls` 工具、上下文块（最新声明、machine/cell 标签、
+  指向临时 `SOFTLET_CONFIG_HOME`）：真实回合调用 `read` 工具、上下文块（最新声明、machine/cell 标签、
   工具目录 names 与 change）、会话文件是 node 宿主格式、回合中插话送达、后台任务 event 记录、
   崩溃未闭合回合续跑、停止后手动继续、热替换续跑 notice 为 silent。
 - `check-boundary.js`：单独的 stage/shell 边界检查（与 `apply` 同一份实现）。

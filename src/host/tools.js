@@ -1,5 +1,5 @@
 /**
- * 工具注册表：read / write / edit / ls / shell / job / apply。
+ * 工具注册表：read / write / edit / shell / job / apply。
  *
  * 相对路径从插件根（闭包）算起；绝对路径原样使用（vault 笔记是用户数据，用绝对路径或
  * 在 shell 里进 vault）。边界是 OS 权限，不是工具层。
@@ -17,10 +17,10 @@ const MAX_SHELL_TIMEOUT_SECONDS = 86_400;
 
 const TOOL_PROMPTS = {
   read: {
-    snippet: "读取文件内容；大文件用 offset/limit 按行分段。目录用 ls。",
+    snippet: "读取文件内容；大文件用 offset/limit 按行分段。目录用 shell。",
     guidelines: [
       "看过的内容已经在上下文里；只有确实需要、且上下文里没有的文件才再 read。",
-      "需要列目录时用 ls，read 只读文件。"
+      "需要列目录时用 shell（例如 ls），read 只读文件。"
     ]
   },
   write: {
@@ -30,10 +30,6 @@ const TOOL_PROMPTS = {
   edit: {
     snippet: "局部替换，oldString 必须恰好出现一次；小改优先用它。",
     guidelines: []
-  },
-  ls: {
-    snippet: "列出目录内容；path 可选，默认插件根目录。返回条目列表（目录带 / 后缀）。",
-    guidelines: ["相对路径从插件根算起，绝对路径指向任何地方；列 vault 或系统目录时用绝对路径。"]
   },
   shell: {
     snippet: "在插件根目录里跑命令；默认在前台等 60 秒，超过就转入后台并返回 job id；可传 timeout 秒表示硬上限（到点结束，不转后台）。超过 2000 行或 50KB 保留尾部，完整输出落文件。",
@@ -107,7 +103,7 @@ function createTools({ cellDir, dataDir, jobs, host, env }) {
 
   define(
     "read",
-    "读取文件内容。相对路径从插件根算起，绝对路径指向任何地方。大文件用 offset/limit 按行读取；目录请用 ls。",
+    "读取文件内容。相对路径从插件根算起，绝对路径指向任何地方。大文件用 offset/limit 按行读取；目录请用 shell。",
     {
       type: "object",
       additionalProperties: false,
@@ -126,7 +122,7 @@ function createTools({ cellDir, dataDir, jobs, host, env }) {
       } catch {
         throw new Error(`文件不存在：${relativeOf(target)}`);
       }
-      if (stat.isDirectory()) throw new Error(`是目录：${relativeOf(target)}；请用 ls`);
+      if (stat.isDirectory()) throw new Error(`是目录：${relativeOf(target)}；请用 shell`);
       if (stat.size > MAX_READ_INPUT) throw new Error(`文件太大（${stat.size} 字节）`);
       const raw = fs.readFileSync(target, "utf8");
       const lines = raw.split("\n");
@@ -200,38 +196,6 @@ function createTools({ cellDir, dataDir, jobs, host, env }) {
       guardIdentity(target, next);
       fs.writeFileSync(target, next, "utf8");
       return `已修改 ${relativeOf(target)}（${Buffer.byteLength(next, "utf8")} 字节）`;
-    }
-  );
-
-  define(
-    "ls",
-    "列出目录内容。path 可选，默认插件根目录；相对路径从插件根算起，绝对路径指向任何地方。返回条目列表，目录带 / 后缀。",
-    {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        path: { type: "string" }
-      }
-    },
-    async (args) => {
-      const raw = typeof args.path === "string" ? args.path.trim() : "";
-      const target = raw === "" ? root : resolveTarget(raw);
-      let stat;
-      try {
-        stat = fs.statSync(target);
-      } catch {
-        throw new Error(`目录不存在：${relativeOf(target)}`);
-      }
-      if (!stat.isDirectory()) throw new Error(`不是目录：${relativeOf(target)}`);
-      const entries = fs.readdirSync(target, { withFileTypes: true });
-      entries.sort((a, b) => {
-        const ad = a.isDirectory() ? 0 : 1;
-        const bd = b.isDirectory() ? 0 : 1;
-        return ad !== bd ? ad - bd : a.name.localeCompare(b.name);
-      });
-      if (entries.length === 0) return `[${relativeOf(target)} 空目录]`;
-      const lines = entries.map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name));
-      return `[${relativeOf(target)} 共 ${entries.length} 项]\n${lines.join("\n")}`;
     }
   );
 
