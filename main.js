@@ -80,6 +80,9 @@ class SoftletCellPlugin extends Plugin {
     );
     this.dataDir = path.join(this.baseDir, ".softlet", PLUGIN_ID);
     this.stateFile = path.join(this.dataDir, "host-state.json");
+    /** 活性契约：观测站读它判断这个实例在不在跑（见 catalog/runtime-status.md）。 */
+    this.runFile = path.join(this.dataDir, "run.json");
+    this.startedAt = new Date().toISOString();
     fs.mkdirSync(this.dataDir, { recursive: true });
 
     // Node 的 require 会把符号链接解析成 realpath，模块缓存的 key 也是 realpath：
@@ -140,9 +143,21 @@ class SoftletCellPlugin extends Plugin {
     this.addSettingTab(new SoftletSettingTab(this.app, this));
 
     this.bootInitial();
+    this.writeRunState();
+    // 心跳：Obsidian 进程活着、插件已加载时每 5 秒刷新 lastSeenAt；卸载时删掉文件。
+    this.statusTimer = setInterval(() => this.writeRunState(), 5000);
   }
 
   onunload() {
+    if (this.statusTimer) {
+      clearInterval(this.statusTimer);
+      this.statusTimer = null;
+    }
+    try {
+      fs.rmSync(this.runFile, { force: true });
+    } catch {
+      // ignore
+    }
     for (const [view] of [...this.views]) this.detachView(view);
     this.views.clear();
     for (const style of this.styleEls.values()) style.remove();
@@ -196,6 +211,40 @@ class SoftletCellPlugin extends Plugin {
       fs.renameSync(tmp, this.stateFile);
     } catch (error) {
       console.error("[softlet-cell] write host state failed", error);
+    }
+  }
+
+  /** 写活性文件（`<dataDir>/run.json`）：在跑 / 心跳 / 当前代号 / 是否有回合。只报告事实，不改源码。 */
+  writeRunState() {
+    try {
+      fs.mkdirSync(this.dataDir, { recursive: true });
+      const state = this.readHostState();
+      let cellRealDir = this.cellDir;
+      try {
+        cellRealDir = fs.realpathSync(this.cellDir);
+      } catch {
+        // 路径不在盘上时保持原样
+      }
+      const value = {
+        pluginId: PLUGIN_ID,
+        cellDir: this.cellDir,
+        cellRealDir,
+        vaultDir: this.baseDir,
+        dataDir: this.dataDir,
+        pid: process.pid,
+        startedAt: this.startedAt,
+        lastSeenAt: new Date().toISOString(),
+        generation: Number.isInteger(state.generation) ? state.generation : null,
+        appliedHash: this.appliedHash,
+        bootHash: this.bootHash,
+        running: !!(this.cell && this.cell.running),
+        loadError: this.loadError
+      };
+      const tmp = `${this.runFile}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+      fs.renameSync(tmp, this.runFile);
+    } catch (error) {
+      console.error("[softlet-cell] write run state failed", error);
     }
   }
 
@@ -305,6 +354,7 @@ class SoftletCellPlugin extends Plugin {
         }
       }
       this.writeHostState({ appliedHash: this.appliedHash, bootHash: this.bootHash, generation });
+      this.writeRunState();
     } catch (error) {
       console.error("[softlet-cell] snapshot applied source failed", error);
     }

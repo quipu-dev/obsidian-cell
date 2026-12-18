@@ -47,6 +47,7 @@ vault 的 `.gitignore` 加一行 `.softlet/`，同步工具也排除它：那是
 - **会话**：新建 / 切换 / 改名 / 删除单个 / 清空记忆。
 - **模型设置**：设置 tab 里固定本 cell（写 `config.json` 的完整 pin）或跟随机器默认，也可写为机器默认；
   显示最近用量与上下文窗口。
+- **活性文件**：`onload` 与每次成功 `apply` 后往 `<vault>/.softlet/<plugin-id>/run.json` 写心跳（每 5 秒刷新），`onunload` 删除；字段与 stale 判据见 `catalog/runtime-status.md`。
 - **源码回滚**：每次成功加载/热替换都把生效的 `src/` 快照到 `<dataDir>/generations/<n>/`（保留 3 代）；
   命令「回滚到上一代源码」或设置里的按钮把上一代写回并热替换。
 - **启动层改动**：`main.js` 的摘要单独记录；`apply` 发现它变了会返回 `bootChanged` 并提示重新启用插件。
