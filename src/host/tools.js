@@ -254,7 +254,11 @@ function createTools({ cellDir, dataDir, jobs, host, env }) {
     },
     async (args, ctx) => {
       if (typeof args.command !== "string" || args.command.trim() === "") throw new Error("command 不能为空");
-      const job = jobs.start(args.command, { cwd: root });
+      const job = jobs.start(args.command, {
+        cwd: root,
+        origin: "shell",
+        ...(ctx && typeof ctx.sessionId === "string" ? { sessionId: ctx.sessionId } : {})
+      });
       if (Number.isInteger(args.timeout)) {
         const timeoutSeconds = Math.min(Math.max(1, args.timeout), MAX_SHELL_TIMEOUT_SECONDS);
         const info = await jobs.wait(job.id, timeoutSeconds);
@@ -266,7 +270,7 @@ function createTools({ cellDir, dataDir, jobs, host, env }) {
         return summarizeJob(job, info);
       }
       const info = await jobs.wait(job.id, SHELL_FOREGROUND_SECONDS);
-      if (info.status === "running") {
+      if (info.status === "running" || info.status === "stopping") {
         return `命令超过 ${SHELL_FOREGROUND_SECONDS} 秒仍在运行，已转入后台。job id: ${job.id}（用 job wait ${job.id} 等结果，job read ${job.id} 看尾部）\n${jobs.readLog(job.id)}`;
       }
       const text = summarizeJob(job, info);
@@ -289,11 +293,16 @@ function createTools({ cellDir, dataDir, jobs, host, env }) {
         timeoutSeconds: { type: "integer", minimum: 1, maximum: 600 }
       }
     },
-    async (args) => {
+    async (args, ctx) => {
       const action = args.action;
       if (action === "start") {
         if (typeof args.command !== "string" || args.command.trim() === "") throw new Error("command 不能为空");
-        const job = jobs.start(args.command, { cwd: root, label: args.label });
+        const job = jobs.start(args.command, {
+          cwd: root,
+          label: args.label,
+          origin: "job",
+          ...(ctx && typeof ctx.sessionId === "string" ? { sessionId: ctx.sessionId } : {})
+        });
         return `已启动 ${job.id}：${job.label}\n用 job wait ${job.id} 等结果，job read ${job.id} 看尾部。`;
       }
       if (action === "list") {

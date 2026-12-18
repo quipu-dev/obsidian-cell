@@ -15,6 +15,7 @@ const { SessionStore, isSessionId, sessionTitle } = require("./session.js");
 const { buildSystemPrompt, buildBlocks, renderBlock, blockDigest } = require("./prompt.js");
 const { streamChat, errorMessageOf, randomId } = require("./model.js");
 const { createTools } = require("./tools.js");
+const { AttachmentStore } = require("./attachments.js");
 
 function readJson(file) {
   try {
@@ -49,6 +50,7 @@ class Cell {
 
     fs.mkdirSync(this.dataDir, { recursive: true });
     this.sessions = new SessionStore(this.dataDir, this.env.pluginId);
+    this.attachments = new AttachmentStore(path.join(this.dataDir, "attachments"));
     this.tools = createTools({
       cellDir: this.cellDir,
       dataDir: this.dataDir,
@@ -214,6 +216,46 @@ class Cell {
 
   // ---------- 历史投影 ----------
 
+  /** 当前路由是否收图片：profile 声明了 inputModalities 且不含 image 就是纯文本路由。 */
+  visionEnabled() {
+    const modalities = this.resolution.profile.inputModalities;
+    return !Array.isArray(modalities) || modalities.includes("image");
+  }
+
+  /** 没送图的占位文本（稳定措辞，保证历史前缀不因路由变化而改）。 */
+  omittedImageText(ref) {
+    return `[图片已省略：当前模型不接收图片（${ref.mediaType}，${ref.width}×${ref.height}）]`;
+  }
+
+  /**
+   * 用户消息的 wire 形状：没有图片就是原字符串（已有会话的请求前缀不变）；
+   * 有图片则转成 parts 数组。纯文本路由拿到稳定的占位文本。
+   */
+  userContentOf(text, images) {
+    if (!Array.isArray(images) || images.length === 0) return { content: text };
+    const parts = [];
+    if (typeof text === "string" && text !== "") parts.push({ type: "text", text });
+    for (const ref of images) {
+      const url = this.visionEnabled() ? this.attachments.dataUrl(ref.id) : "";
+      if (url === "") {
+        parts.push({ type: "text", text: this.omittedImageText(ref) });
+        continue;
+      }
+      parts.push({ type: "image_url", image_url: { url } });
+    }
+    return { content: parts };
+  }
+
+  /** 准入一张图片（来自界面粘贴/拖入）：返回附件引用。 */
+  admitAttachment(data, name) {
+    return this.attachments.admit(data, name);
+  }
+
+  /** 给界面画图用的 data URL。 */
+  attachmentUrl(id) {
+    return this.attachments.dataUrl(id);
+  }
+
   buildMessages() {
     const records = this.records();
     const messages = [];
@@ -224,7 +266,7 @@ class Cell {
       } else if (record.type === "message/user") {
         const content =
           data.steer === true ? `<softlet:interjection>\n${data.text}\n</softlet:interjection>` : data.text;
-        messages.push({ role: "user", content });
+        messages.push({ role: "user", ...this.userContentOf(content, data.images) });
       } else if (record.type === "message/notice") {
         messages.push({ role: "user", content: data.text.includes("<softlet:") ? data.text : `【运行时通知】${data.text}` });
       } else if (record.type === "message/assistant") {
@@ -256,11 +298,12 @@ class Cell {
 
   // ---------- 回合 ----------
 
-  async sendUser(text) {
+  async sendUser(text, images) {
     const value = typeof text === "string" ? text : "";
-    if (value.trim() === "") return { ok: false, error: "消息不能为空" };
+    const refs = Array.isArray(images) ? images : [];
+    if (value.trim() === "" && refs.length === 0) return { ok: false, error: "消息不能为空" };
     if (this.running) return { ok: false, error: "当前回合正在运行" };
-    void this.runTurn({ user: true, text: value });
+    void this.runTurn({ user: true, text: value, imageRefs: refs });
     return { ok: true };
   }
 
@@ -271,11 +314,16 @@ class Cell {
   }
 
   /** 回合进行中补充一句：写进日志，排在模型下一次请求前送达（包成 interjection 块）。 */
-  steer(text) {
+  steer(text, images) {
     if (!this.running) return { ok: false, error: "没有运行中的回合" };
     const value = typeof text === "string" ? text : "";
-    if (value.trim() === "") return { ok: false, error: "消息不能为空" };
-    const record = this.sessions.append(this.sessionId, "message/user", { text: value, steer: true });
+    const refs = Array.isArray(images) ? images : [];
+    if (value.trim() === "" && refs.length === 0) return { ok: false, error: "消息不能为空" };
+    const record = this.sessions.append(this.sessionId, "message/user", {
+      text: value,
+      steer: true,
+      ...(refs.length === 0 ? {} : { images: refs })
+    });
     this.pendingSteer.push(record);
     this.emit({ type: "record", record });
     return { ok: true };
@@ -326,9 +374,10 @@ class Cell {
     if (!turnId) {
       turnId = randomId("turn");
       const text = typeof options.text === "string" ? options.text : "";
-      this.sessions.append(this.sessionId, "turn/start", { turnId, text });
-      const userRecord = this.sessions.append(this.sessionId, "message/user", { text });
-      this.sessions.append(this.sessionId, "turn/user", { text });
+      const imageFields = Array.isArray(options.imageRefs) && options.imageRefs.length > 0 ? { images: options.imageRefs } : {};
+      this.sessions.append(this.sessionId, "turn/start", { turnId, text, ...imageFields });
+      const userRecord = this.sessions.append(this.sessionId, "message/user", { text, ...imageFields });
+      this.sessions.append(this.sessionId, "turn/user", { text, ...imageFields });
       this.ensureSessionTitle(text);
       this.emit({ type: "record", record: userRecord });
     }
@@ -554,11 +603,7 @@ class Cell {
   clearMemory() {
     if (this.running) return false;
     for (const entry of this.sessions.list()) this.sessions.delete(entry.id);
-    try {
-      fs.rmSync(path.join(this.dataDir, "attachments"), { recursive: true, force: true });
-    } catch {
-      /* ignore */
-    }
+    this.attachments.clear();
     this.sessionId = this.sessions.create();
     this.sessions.append(this.sessionId, "session/prompt", { text: this.systemPrompt });
     this.ensureContext();
@@ -628,7 +673,8 @@ class Cell {
       canContinue,
       pendingSteerSeqs,
       lastUsage,
-      contextWindow: this.resolution.profile.contextWindow
+      contextWindow: this.resolution.profile.contextWindow,
+      vision: this.visionEnabled()
     };
   }
 }

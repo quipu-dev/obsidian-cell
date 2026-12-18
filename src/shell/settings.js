@@ -4,6 +4,44 @@
  * 不放进 stage。
  */
 const { el } = require("./transcript.js");
+const { formatExact } = require("./usage.js");
+
+const DRAFT_KEY = "cell.settings.draft";
+const LEVELS = ["auto", "off", "low", "medium", "high", "max"];
+
+function readStoredDraft() {
+  try {
+    const raw = sessionStorage.getItem(DRAFT_KEY);
+    if (raw === null) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && parsed.touched === true && parsed.draft) return parsed.draft;
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function writeStoredDraft(draft) {
+  try {
+    if (draft === null) sessionStorage.removeItem(DRAFT_KEY);
+    else sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ touched: true, draft }));
+  } catch {
+    // ignore
+  }
+}
+
+function sourceLabel(source) {
+  switch (source) {
+    case "cell":
+      return "本 cell 固定（config.json）";
+    case "machine":
+      return "跟随机器默认（settings.json）";
+    case "code":
+      return "代码默认";
+    default:
+      return source || "未知";
+  }
+}
 
 function rowsOf(vm, ctx) {
   const rows = [
@@ -14,15 +52,9 @@ function rowsOf(vm, ctx) {
       "模型",
       vm.profileError
         ? `配置错误：${vm.profileError}`
-        : `${vm.profile.provider} / ${vm.profile.model}（来源 ${vm.profileSource}）`
+        : `${vm.profile.provider} / ${vm.profile.model}（${sourceLabel(vm.profileSource)}）`
     ],
     ["密钥", vm.credentialStatus === "configured" ? `已配置（${vm.profile.apiKeyEnv || "默认变量"}）` : vm.credentialMessage || "缺失"],
-    [
-      "最近用量",
-      vm.lastUsage
-        ? `${vm.lastUsage.inputTokens ?? 0} 输入 / ${vm.lastUsage.outputTokens ?? 0} 输出${vm.lastUsage.cacheReadTokens ? ` / ${vm.lastUsage.cacheReadTokens} 缓存` : ""} / 共 ${vm.lastUsage.totalTokens ?? 0}`
-        : "（还没有用量）"
-    ],
     ["上下文窗口", vm.contextWindow ? String(vm.contextWindow) : "未声明"],
     ["工具", vm.tools.join(", ")]
   ];
@@ -40,6 +72,15 @@ function rowsOf(vm, ctx) {
     }
   }
   return rows;
+}
+
+/** 最近一次调用的用量摘要（设置页一行）。 */
+function usageSummary(vm) {
+  const usage = vm.lastUsage;
+  if (!usage) return "（还没有用量）";
+  return `${formatExact(usage.inputTokens ?? 0)} 输入 / ${formatExact(usage.outputTokens ?? 0)} 输出${
+    usage.cacheReadTokens ? ` / ${formatExact(usage.cacheReadTokens)} 缓存` : ""
+  } / 共 ${formatExact(usage.totalTokens ?? 0)}`;
 }
 
 function createSettingsPane({ ctx }) {
@@ -94,7 +135,7 @@ function createSettingsPane({ ctx }) {
   const thinkRow = el("label", "sc-field");
   thinkRow.appendChild(el("span", "sc-field-label", "思考强度"));
   const thinkSelect = el("select", "sc-select");
-  for (const level of ["auto", "off", "low", "medium", "high", "max"]) {
+  for (const level of LEVELS) {
     const option = document.createElement("option");
     option.value = level;
     option.textContent = level;
@@ -116,6 +157,8 @@ function createSettingsPane({ ctx }) {
 
   let current = null;
   let catalogKey = "";
+  let dirty = false;
+  let applying = false;
 
   function fillModels(providerId, selectedModel) {
     modelSelect.textContent = "";
@@ -138,9 +181,48 @@ function createSettingsPane({ ctx }) {
     }
     providerSelect.value = providerId;
     fillModels(providerId, choice && choice.model);
-    const level = choice && choice.thinkingLevel && choice.thinkingLevel !== "" ? choice.thinkingLevel : choice && choice.reasoningEffort ? choice.reasoningEffort : "auto";
-    thinkSelect.value = ["auto", "off", "low", "medium", "high", "max"].includes(level) ? level : "auto";
+    const level =
+      choice && choice.thinkingLevel && choice.thinkingLevel !== ""
+        ? choice.thinkingLevel
+        : choice && choice.reasoningEffort
+          ? choice.reasoningEffort
+          : "auto";
+    thinkSelect.value = LEVELS.includes(level) ? level : "auto";
   }
+
+  function choiceOf() {
+    return { provider: providerSelect.value, model: modelSelect.value, thinkingLevel: thinkSelect.value };
+  }
+
+  function markDirty() {
+    dirty = true;
+    writeStoredDraft(choiceOf());
+    updateDirtyHint();
+  }
+
+  function updateDirtyHint() {
+    saveModelButton.textContent = dirty ? "保存到本 cell（未保存）" : "保存到本 cell";
+    saveModelButton.classList.toggle("sc-btn-dirty", dirty);
+  }
+
+  providerSelect.addEventListener("change", () => {
+    fillModels(providerSelect.value, null);
+    markDirty();
+  });
+  modelSelect.addEventListener("change", markDirty);
+  thinkSelect.addEventListener("change", markDirty);
+  scopeSelect.addEventListener("change", () => {
+    if (!current) return;
+    if (scopeSelect.value === "follow" && current.machineDefault) applyChoice(current.machineDefault);
+    if (scopeSelect.value === "cell" && current.cellPin) {
+      applyChoice({
+        provider: current.cellPin.provider,
+        model: current.cellPin.model,
+        reasoningEffort: current.cellPin.reasoningEffort
+      });
+    }
+    markDirty();
+  });
 
   function syncForm(vm) {
     current = ctx.modelCatalog ? ctx.modelCatalog() : null;
@@ -161,37 +243,40 @@ function createSettingsPane({ ctx }) {
       providerSelect.appendChild(option);
     }
     if (current.providers.length === 0) {
-      modelHint.textContent = current.errors && current.errors.length
-        ? `✗ 读不到模型目录：${current.errors.join("；")}`
-        : "✗ models.json 里没有可用的 provider";
-    } else if (current.cellPin) {
-      scopeSelect.value = "cell";
-      applyChoice({ provider: current.cellPin.provider, model: current.cellPin.model, reasoningEffort: current.cellPin.reasoningEffort });
-      modelHint.textContent = "本 cell 固定（config.json 的 model）";
+      modelHint.textContent =
+        current.errors && current.errors.length
+          ? `✗ 读不到模型目录：${current.errors.join("；")}`
+          : "✗ models.json 里没有可用的 provider";
+    }
+
+    // 热更新会重挂面板：未保存的草稿优先于磁盘上的值
+    const stored = readStoredDraft();
+    if (stored) {
+      dirty = true;
+      scopeSelect.value = current.cellPin ? "cell" : "follow";
+      applyChoice(stored);
+    } else if (current.providers.length > 0) {
+      if (current.cellPin) {
+        scopeSelect.value = "cell";
+        applyChoice({
+          provider: current.cellPin.provider,
+          model: current.cellPin.model,
+          reasoningEffort: current.cellPin.reasoningEffort
+        });
+      } else {
+        scopeSelect.value = "follow";
+        applyChoice(current.machineDefault || { provider: vm.profile.provider, model: vm.profile.model });
+      }
+    }
+    if (current.cellPin) {
+      modelHint.textContent = `本 cell 固定：${current.cellPin.provider} / ${current.cellPin.model}`;
+    } else if (current.machineDefault) {
+      modelHint.textContent = `跟随机器默认：${current.machineDefault.provider} / ${current.machineDefault.model} / ${current.machineDefault.thinkingLevel}`;
     } else {
-      scopeSelect.value = "follow";
-      applyChoice(current.machineDefault || { provider: vm.profile.provider, model: vm.profile.model });
-      modelHint.textContent = current.machineDefault
-        ? `跟随机器默认：${current.machineDefault.provider} / ${current.machineDefault.model} / ${current.machineDefault.thinkingLevel}`
-        : "没有机器默认，跟随代码默认（官方端点）";
+      modelHint.textContent = "没有机器默认，跟随代码默认（官方端点）";
     }
     if (current.settingsError) modelHint.textContent += ` · settings.json：${current.settingsError}`;
-  }
-
-  providerSelect.addEventListener("change", () => {
-    if (scopeSelect.value === "cell") fillModels(providerSelect.value, null);
-    else fillModels(providerSelect.value, null);
-  });
-  scopeSelect.addEventListener("change", () => {
-    if (!current) return;
-    if (scopeSelect.value === "follow" && current.machineDefault) applyChoice(current.machineDefault);
-    if (scopeSelect.value === "cell" && current.cellPin) {
-      applyChoice({ provider: current.cellPin.provider, model: current.cellPin.model, reasoningEffort: current.cellPin.reasoningEffort });
-    }
-  });
-
-  function choiceOf() {
-    return { provider: providerSelect.value, model: modelSelect.value, thinkingLevel: thinkSelect.value };
+    updateDirtyHint();
   }
 
   saveModelButton.addEventListener("click", () => {
@@ -201,6 +286,8 @@ function createSettingsPane({ ctx }) {
       ctx.notice(`保存失败：${(result.errors || ["未知错误"]).join("；")}`);
       return;
     }
+    dirty = false;
+    writeStoredDraft(null);
     catalogKey = "";
     ctx.notice(follow ? "已清除本 cell 的模型 pin（跟随机器默认）" : `已保存本 cell 模型：${choiceOf().provider} / ${choiceOf().model}`);
     if (ctx.viewModel) update(ctx.viewModel());
@@ -212,12 +299,14 @@ function createSettingsPane({ ctx }) {
       ctx.notice(`写机器默认失败：${(result.errors || ["未知错误"]).join("；")}`);
       return;
     }
+    dirty = false;
+    writeStoredDraft(null);
     catalogKey = "";
     ctx.notice("已写入机器默认（影响所有跟随默认的 cell）");
     if (ctx.viewModel) update(ctx.viewModel());
   });
 
-  const hint = el("div", "sc-muted", "对话与会话属于 harness 外壳；这个细胞自己的正文页面在「页面」视图里（下面可以打开）。");
+  const hint = el("div", "sc-muted", "对话、会话、任务与设置属于 harness 外壳；这个细胞自己的正文页面在「页面」视图里。");
   root.appendChild(hint);
   const openPage = el("button", "sc-btn", "打开页面");
   openPage.type = "button";
@@ -226,11 +315,11 @@ function createSettingsPane({ ctx }) {
 
   function update(vm) {
     table.textContent = "";
-    for (const [key, value] of rowsOf(vm, ctx)) {
-      const dt = el("dt", "sc-kv-key", key);
-      const dd = el("dd", "sc-kv-value", value);
-      table.appendChild(dt);
-      table.appendChild(dd);
+    const rows = rowsOf(vm, ctx);
+    rows.push(["最近用量", usageSummary(vm)]);
+    for (const [key, value] of rows) {
+      table.appendChild(el("dt", "sc-kv-key", key));
+      table.appendChild(el("dd", "sc-kv-value", value));
     }
     const info = ctx.generationInfo ? ctx.generationInfo() : { available: [], current: null };
     const earlier = info.available.filter((n) => info.current === null || n < info.current);
@@ -254,6 +343,9 @@ function renderSettingsTab({ obsidian, containerEl, ctx, rerender }) {
   for (const [key, value] of rowsOf(vm, ctx)) {
     new Setting(containerEl).setName(key).setDesc(String(value));
   }
+  new Setting(containerEl)
+    .setName("最近用量")
+    .setDesc(usageSummary(vm));
   new Setting(containerEl)
     .setName("模型选择")
     .setDesc("在面板的「设置」tab 里可以固定本 cell 的 provider / model / 思考强度，或写为机器默认。");

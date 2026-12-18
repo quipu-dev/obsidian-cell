@@ -190,7 +190,8 @@ function parseProfile(pinned) {
       ...(effort ? { reasoningEffort: effort } : {}),
       ...(typeof pinned.temperature === "number" ? { temperature: pinned.temperature } : {}),
       ...(typeof pinned.maxOutputTokens === "number" ? { maxOutputTokens: pinned.maxOutputTokens } : {}),
-      ...(typeof pinned.contextWindow === "number" ? { contextWindow: pinned.contextWindow } : {})
+      ...(typeof pinned.contextWindow === "number" ? { contextWindow: pinned.contextWindow } : {}),
+      ...(Array.isArray(pinned.inputModalities) && pinned.inputModalities.length > 0 ? { inputModalities: pinned.inputModalities } : {})
     }
   };
 }

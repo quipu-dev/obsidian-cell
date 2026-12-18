@@ -16,7 +16,7 @@
 │   │   ├── tokens.css                  ← 唯一调色板定义处（映射 Obsidian 主题变量）
 │   │   ├── boot.js                     ← 可变源码入口
 │   │   ├── host/                       ← 宿主与协议：会话、模型、工具、任务、边界检查
-│   │   ├── shell/                      ← harness 外壳：面板（对话/会话/设置）
+│   │   ├── shell/                      ← harness 外壳：面板（对话/会话/任务/设置）
 │   │   └── stage/                      ← 页面正文（默认空，agent 生长界面）
 │   ├── catalog/ / docs/ / tools/       ← 能力地图、设计文档、开发与验收工具
 │   ├── AGENTS.md / README.md
@@ -26,6 +26,7 @@
 │       ├── sessions/<id>/session.jsonl ← 会话记忆（header + {type,seq,time,data}，只增不改）
 │       ├── sessions/current            ← 当前会话 id（一行文本）
 │       ├── jobs/*.log                  ← 后台任务完整日志
+│       ├── attachments/                ← 图片附件（sha256 内容寻址、不可变）
 │       ├── generations/<n>/src/        ← 生效源码的代级快照（保留最近 3 代）
 │       ├── run.json                    ← 活性与代号心跳（由 main.js 写）
 │       └── host-state.json             ← 上次生效的源码摘要、启动层摘要、代号
@@ -104,7 +105,11 @@ job id；尺寸上限与前台预算在同文件顶部常量。
   它的 `seq` 写进 `turn/request` 的 `data.seqs`；投影时包成 `<softlet:interjection>`；`viewModel.pendingSteerSeqs`
   标出还没被任何请求读到的插话，界面标「插话 · 等待模型读到」。
 - **会话管理**：`session/title` 记录支持改名；`deleteSession(id)` 删除单个（删当前会话时切到别的或新建）；
-  会话 tab 行内有「改名」与「删除」（`ctx.confirm`）。
+  会话 tab 按标题或 id 搜索、行内「⋯」菜单（复制 id / 改名 / 二次确认删除，当前会话不能删）。
+- **转录按回合渲染**：`src/shell/turns.js` 把会话记录投影成回合（用户消息开一个回合；思考/工具/上下文/通知是过程行并聚成可折叠过程块；模型文本与读到的插话是气泡把过程区分隔开）；`transcript.js` 按稳定 key 与内容签名增量对账，折叠状态存 `sessionStorage`，运行中的回合用整秒计时；新内容只在读者停在底部时跟随。工具行展开用 `tool-view.js` 按语义分段。
+- **用量底栏**：`src/shell/usage.js` 从 `usage` 记录折叠出上下文占用、缓存命中率与会话累计 token；底栏点击展开明细。
+- **任务 tab**：`jobs.js`（纯函数：标签/排序/时长/状态词）+ `jobs-pane.js`（名册、日志尾巴轮询、停止与清空）；数据来自 `ctx.jobs`（`main.js` 注入 `plugin.jobs`）。
+- **图片附件**：`src/host/attachments.js` 的 `AttachmentStore`（`<dataDir>/attachments/`，`sha256:<hex>` 内容寻址、不可变）；引用 `{id, mediaType, bytes, width, height, name?}` 写进 `message/user` 的 `data.images`；`buildMessages` 把它转成 parts 数组（纯文本路由收稳定占位文本）；界面支持粘贴/拖入并在气泡与插话里画缩略图。见 `catalog/attachments.md`。
 - **模型设置可写**：`src/host/config.js` 提供 `catalogForUi` / `writeCellModelPin` / `clearCellModelPin` /
   `writeMachineSettings`；设置 tab 的模型表单可在「本 cell 固定」（写 `config.json` 完整 pin）与
   「跟随机器默认」之间切换，也可把选择写为机器默认；保存后 `Cell.refreshConfig()` 重读并通知界面。
@@ -149,7 +154,7 @@ job id；尺寸上限与前台预算在同文件顶部常量。
 | 概念 | 视图 type | 源码 | 默认位置 | 归谁 |
 |---|---|---|---|---|
 | 页面（stage） | `<plugin-id>-stage` | `src/stage/App.js` + `stage.css` | 主工作区新 tab | 这个细胞自己的正文，默认空，agent 长功能的主要改动面 |
-| 面板（shell） | `<plugin-id>-shell` | `src/shell/{index,transcript,sessions,settings}.js` + `shell.css` | 右侧栏（没有则主区） | harness 外壳：对话/会话/设置、状态、banner |
+| 面板（shell） | `<plugin-id>-shell` | `src/shell/{index,turns,transcript,tool-view,usage,jobs,jobs-pane,sessions,settings}.js` + `shell.css` | 右侧栏（没有则主区） | harness 外壳：对话/会话/任务/设置、状态、banner |
 
 - 词表：用户说「页面」指 stage；说「面板 / 浮层 / tab」指 shell。stage 不放 harness 自述。
 - 依赖单向且互不依赖：`stage` ↛ `shell`，`shell` ↛ `stage`，两者都 ↛ `src/host/` 内部模块；

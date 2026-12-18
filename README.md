@@ -20,7 +20,7 @@ vault 的 `.gitignore` 加一行 `.softlet/`，同步工具也排除它：那是
 - **页面（stage）**：视图 `<plugin-id>-stage`，在主工作区。源码 `src/stage/App.js`，默认空着；
   这是这个细胞自己的正文，agent 长出来的界面住这里。不放 harness 自述。
 - **面板（shell）**：视图 `<plugin-id>-shell`，在右侧栏（命令「Softlet Cell: 打开面板」/ ribbon 图标）。
-  源码 `src/shell/`：对话 / 会话 / 设置三个 tab、转录、输入框、状态与 banner。
+  源码 `src/shell/`：对话 / 会话 / 任务 / 设置四个 tab、按回合渲染的转录（`turns.js` / `transcript.js` / `tool-view.js`）、用量底栏（`usage.js`）、任务名册（`jobs.js` + `jobs-pane.js`）、输入框（粘贴/拖入图片；见 `catalog/attachments.md`）、状态与 banner。
 - 两者互不依赖，只依赖适配层注入的 `ctx`；样式只消费 `src/tokens.css` 的 `--cell-*` 变量（映射 Obsidian 主题）。
   边界由 `src/host/boundary.js` 在 `apply` 时机器检查，也可 `node tools/check-boundary.js` 离线跑。
 
@@ -29,14 +29,14 @@ vault 的 `.gitignore` 加一行 `.softlet/`，同步工具也排除它：那是
 - `manifest.json` / `agent.json`：Obsidian 插件清单与 cell 身份；id 铸造后不变。
 - `main.js`：Obsidian 适配层（启动层）：注册两个视图/命令/设置、解析路径、载入 `src/`、编排 `apply`。
 - `src/tokens.css`：设计 token（唯一调色板定义处）。
-- `src/host/`：宿主与协议：`cell.js` 会话循环、`model.js` 流式请求（Node http/https 手写 SSE，避开渲染进程 fetch 的 CORS）、
+- `src/host/`：宿主与协议：`cell.js` 会话循环、`attachments.js` 图片附件存储、`model.js` 流式请求（Node http/https 手写 SSE，避开渲染进程 fetch 的 CORS）、
   `config.js` 模型配置解析、`prompt.js` 提示词与上下文块、`tools.js` 工具面（read / write / edit / ls / shell / job / apply）、
   `jobs.js` 后台任务、`boundary.js` 边界检查、`session.js` 会话存储。
-- `src/shell/`：harness 外壳：`index.js` 面板骨架与 tab、`transcript.js`、`sessions.js`、`settings.js`、`shell.css`。
+- `src/shell/`：harness 外壳：`index.js`（面板骨架与 tab）、`turns.js`、`transcript.js`、`tool-view.js`、`usage.js`、`jobs.js`、`jobs-pane.js`、`sessions.js`、`settings.js`、`shell.css`。
 - `src/stage/`：页面正文：`App.js`（默认空）、`stage.css`。
 - `src/boot.js`：可变源码入口（适配层每次加载/换代都从这里 require）。
 - `catalog/`：能力地图；`AGENTS.md`：本细胞约定；`docs/design.md`：设计稿。
-- `tools/`：`cell-new.js`（从模板铸新 cell 并装进 vault）、`cell-check.js`（契约检查，`--live` 经 CDP 探活）、
+- `tools/`：`cell-new.js`（从模板铸新 cell 并装进 vault）、`cell-check.js`（契约检查，`--live` 经 CDP 探活）、`shell-test.js`（外壳纯函数与转录渲染的离线测试）、
   `cell-detach.js`（复制到新 vault 证明脱离）、`smoke.js`（无 Obsidian 的离线冒烟）、`check-boundary.js`。
 
 ## 交互与运维

@@ -1,4 +1,4 @@
-description: 细胞的开发与验收工具：新建 cell（cell-new）、契约检查（cell-check）、脱离验证（cell-detach）、离线冒烟（smoke）、边界检查（check-boundary）。
+description: 细胞的开发与验收工具：新建 cell（cell-new）、契约检查（cell-check）、脱离验证（cell-detach）、离线冒烟（smoke）、外壳离线测试（shell-test）、边界检查（check-boundary）。
 
 # 开发工具（tools/）
 
@@ -9,5 +9,7 @@ description: 细胞的开发与验收工具：新建 cell（cell-new）、契约
 - `node tools/cell-detach.js <newVaultDir> [--cell dir]`：把 cell 复制成新 vault 的插件目录（同 id、无记忆），
   校验契约与「文本里没有源路径引用」，证明脱离源位置也能活。
 - `node tools/smoke.js`：无 Obsidian 的离线冒烟（本地 stub 模型服务器）：真实回合 + `ls` 工具、
-  回合中插话、崩溃未闭合回合续跑、停止后手动继续。
+  会话文件是 node 宿主格式、回合中插话、图片附件 image_url、崩溃未闭合回合续跑、停止后手动继续。
+- `node tools/shell-test.js`：无 Obsidian 的外壳测试（极简 DOM stub）：回合投影、折叠与增量渲染、
+  用量投影、任务辅助函数、会话搜索、工具行分段、附件存储与图片投影。
 - `node tools/check-boundary.js`：单独的 stage/shell 边界检查（apply 时同一份实现）。

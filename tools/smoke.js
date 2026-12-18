@@ -268,6 +268,67 @@ async function main() {
     });
   }
 
+  // ---- 2b. 图片附件：准入 → 记录引用 → 请求里是 image_url part ----
+  cell.newSession();
+  {
+    const zlib = require("zlib");
+    const crc32 = (buf) => {
+      let c;
+      let crc = 0xffffffff;
+      for (let n = 0; n < buf.length; n += 1) {
+        c = (crc ^ buf[n]) & 0xff;
+        for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+        crc = (crc >>> 8) ^ c;
+      }
+      return (crc ^ 0xffffffff) >>> 0;
+    };
+    const png = (w, h) => {
+      const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      const ihdr = Buffer.alloc(13);
+      ihdr.writeUInt32BE(w, 0);
+      ihdr.writeUInt32BE(h, 4);
+      ihdr[8] = 8;
+      ihdr[9] = 2;
+      const idat = zlib.deflateSync(Buffer.alloc((w * 3 + 1) * h, 0));
+      const chunks = [];
+      const chunk = (t, d) => {
+        const l = Buffer.alloc(4);
+        l.writeUInt32BE(d.length);
+        const td = Buffer.concat([Buffer.from(t), d]);
+        const c = Buffer.alloc(4);
+        c.writeUInt32BE(crc32(td));
+        chunks.push(l, td, c);
+      };
+      chunk("IHDR", ihdr);
+      chunk("IDAT", idat);
+      chunk("IEND", Buffer.alloc(0));
+      return Buffer.concat([sig, ...chunks]);
+    };
+    const ref = cell.admitAttachment(png(2, 2), "shot.png");
+    assert(ref && /^sha256:/.test(ref.id), "准入应返回内容寻址引用");
+    assert(cell.attachmentUrl(ref.id).startsWith("data:image/png;base64,"), "应按引用读回图片");
+    stub.state.handler = ({ body, replyText }) => {
+      const messages = body.messages || [];
+      const last = messages[messages.length - 1] || {};
+      const hasImage =
+        Array.isArray(last.content) &&
+        last.content.some(
+          (part) =>
+            part.type === "image_url" &&
+            String((part.image_url && part.image_url.url) || "").startsWith("data:image/png;base64,")
+        );
+      replyText(hasImage ? "看到图片" : "没有图片");
+    };
+    await cell.sendUser("看图", [ref]);
+    await waitFor(() => !cell.running && cell.records().some((r) => r.type === "turn/end" && r.data.status === "done"), 8000, "image turn done");
+    const records = cell.records();
+    check("图片附件：准入、落盘引用、请求带 image_url", () => {
+      const user = records.find((r) => r.type === "message/user" && Array.isArray(r.data.images));
+      assert(user && user.data.images[0].id === ref.id, "用户记录应带图片引用");
+      assert.strictEqual(records.filter((r) => r.type === "message/assistant").pop().data.text, "看到图片");
+    });
+  }
+
   // ---- 3. 崩溃续跑：未闭合回合 ----
   cell.newSession();
   const crashSession = cell.sessionId;

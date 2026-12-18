@@ -9,11 +9,17 @@ body {
   --cell-bg-elevated: var(--background-secondary-alt);
   --cell-fg: var(--text-normal);
   --cell-fg-muted: var(--text-muted);
+  --cell-fg-faint: var(--text-faint);
   --cell-accent: var(--interactive-accent);
+  --cell-accent-hover: var(--interactive-accent-hover);
   --cell-on-accent: var(--text-on-accent);
   --cell-border: var(--background-modifier-border);
+  --cell-border-strong: var(--background-modifier-border-hover);
+  --cell-hover: var(--background-modifier-hover);
   --cell-danger: var(--text-error);
   --cell-danger-bg: var(--background-modifier-error);
+  --cell-success: var(--text-success);
+  --cell-warning: var(--text-warning);
   --cell-mono: var(--font-monospace);
   --cell-gap: 6px;
   --cell-gap-lg: 8px;
@@ -22,4 +28,5 @@ body {
   --cell-font-sm: 12px;
   --cell-font-xs: 11px;
   --cell-font-md: 13px;
+  --cell-transition: 120ms ease;
 }

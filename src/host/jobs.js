@@ -12,6 +12,8 @@ const { randomId } = require("./model.js");
 const MAX_RUNNING = 8;
 const TAIL_BYTES = 50 * 1024;
 const TAIL_LINES = 2000;
+/** shell 工具在前台等待的秒数；超过就转后台。 */
+const FOREGROUND_SECONDS = 60;
 
 function tailText(text, bytes, lines) {
   let out = text;
@@ -30,7 +32,7 @@ class JobService extends EventEmitter {
   }
 
   running() {
-    return [...this.jobs.values()].filter((job) => job.status === "running").length;
+    return [...this.jobs.values()].filter((job) => job.status === "running" || job.status === "stopping").length;
   }
 
   start(command, options = {}) {
@@ -49,16 +51,21 @@ class JobService extends EventEmitter {
       detached: true,
       stdio: ["ignore", "pipe", "pipe"]
     });
+    const startedAt = Date.now();
     const job = {
       id,
       label,
       command: cmd,
       pid: child.pid,
       cwd: options.cwd,
-      startedAt: new Date().toISOString(),
+      sessionId: typeof options.sessionId === "string" ? options.sessionId : undefined,
+      origin: options.origin === "shell" ? "shell" : "job",
+      startedAt,
+      endedAt: null,
       status: "running",
       exitCode: null,
       signal: null,
+      stopRequested: false,
       logPath,
       child,
       stream,
@@ -74,8 +81,8 @@ class JobService extends EventEmitter {
     child.on("close", (code, signal) => {
       job.exitCode = code;
       job.signal = signal;
-      job.status = "exited";
-      job.endedAt = new Date().toISOString();
+      job.status = job.stopRequested ? "stopped" : "exited";
+      job.endedAt = Date.now();
       stream.end();
       this.emit("exit", job);
     });
@@ -101,9 +108,20 @@ class JobService extends EventEmitter {
       exitCode: job.exitCode,
       signal: job.signal,
       pid: job.pid,
+      origin: job.origin,
+      ...(job.sessionId === undefined ? {} : { sessionId: job.sessionId }),
       startedAt: job.startedAt,
-      ...(job.endedAt ? { endedAt: job.endedAt } : {})
+      ...(job.endedAt === null ? {} : { endedAt: job.endedAt })
     };
+  }
+
+  /** 日志文件的字节数；读不到就返回 0。 */
+  logSize(job) {
+    try {
+      return fs.statSync(job.logPath).size;
+    } catch {
+      return 0;
+    }
   }
 
   readLog(id, tailBytes = TAIL_BYTES) {
@@ -118,10 +136,42 @@ class JobService extends EventEmitter {
     return tailText(raw, tailBytes, TAIL_LINES);
   }
 
+  /** 给界面读日志尾巴：{ id, text, bytes, truncated }。 */
+  output(id) {
+    const job = this.get(id);
+    const size = this.logSize(job);
+    let raw = "";
+    let truncated = false;
+    try {
+      const buffer = fs.readFileSync(job.logPath);
+      truncated = buffer.length > TAIL_BYTES;
+      raw = buffer.slice(Math.max(0, buffer.length - TAIL_BYTES)).toString("utf8");
+      raw = tailText(raw, TAIL_BYTES, TAIL_LINES);
+    } catch {
+      raw = "";
+    }
+    return { id, text: raw, bytes: size, truncated };
+  }
+
+  clear() {
+    let removed = 0;
+    for (const [id, job] of [...this.jobs]) {
+      if (job.status === "running" || job.status === "stopping") continue;
+      this.jobs.delete(id);
+      try {
+        fs.rmSync(job.logPath, { force: true });
+      } catch {
+        // ignore
+      }
+      removed += 1;
+    }
+    return removed;
+  }
+
   wait(id, timeoutSeconds = 60) {
     const job = this.get(id);
     job.waited = true;
-    if (job.status !== "running") return Promise.resolve(this.info(job));
+    if (job.status !== "running" && job.status !== "stopping") return Promise.resolve(this.info(job));
     const ms = Math.min(Math.max(1, Number(timeoutSeconds) || 60), 600) * 1000;
     return new Promise((resolve) => {
       let done = false;
@@ -142,7 +192,11 @@ class JobService extends EventEmitter {
 
   stop(id) {
     const job = this.get(id);
-    if (job.status !== "running") return this.info(job);
+    if (job.status !== "running" && job.status !== "stopping") return this.info(job);
+    if (job.status === "running") {
+      job.stopRequested = true;
+      job.status = "stopping";
+    }
     try {
       process.kill(-job.pid, "SIGTERM");
     } catch {
@@ -152,4 +206,4 @@ class JobService extends EventEmitter {
   }
 }
 
-module.exports = { JobService, tailText };
+module.exports = { JobService, tailText, FOREGROUND_SECONDS, TAIL_BYTES, TAIL_LINES };

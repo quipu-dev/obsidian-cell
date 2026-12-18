@@ -536,8 +536,8 @@ class SoftletCellPlugin extends Plugin {
       viewModel() {
         return plugin.cell ? plugin.cell.viewModel() : null;
       },
-      sendUser(text) {
-        return plugin.cell ? plugin.cell.sendUser(text) : Promise.resolve({ ok: false, error: "没有可用的 cell" });
+      sendUser(text, images) {
+        return plugin.cell ? plugin.cell.sendUser(text, images) : Promise.resolve({ ok: false, error: "没有可用的 cell" });
       },
       stop() {
         return plugin.cell ? plugin.cell.stop() : false;
@@ -551,8 +551,19 @@ class SoftletCellPlugin extends Plugin {
       clearMemory() {
         return plugin.cell ? plugin.cell.clearMemory() : false;
       },
-      steer(text) {
-        return plugin.cell ? plugin.cell.steer(text) : { ok: false, error: "没有可用的 cell" };
+      steer(text, images) {
+        return plugin.cell ? plugin.cell.steer(text, images) : { ok: false, error: "没有可用的 cell" };
+      },
+      admitAttachment(data, name) {
+        if (!plugin.cell) return { ok: false, error: "没有可用的 cell" };
+        try {
+          return { ok: true, ref: plugin.cell.admitAttachment(data, name) };
+        } catch (error) {
+          return { ok: false, error: String((error && error.message) || error) };
+        }
+      },
+      attachmentUrl(id) {
+        return plugin.cell ? plugin.cell.attachmentUrl(id) : "";
       },
       continueTurn() {
         return plugin.cell ? plugin.cell.continueTurn() : false;
@@ -596,6 +607,54 @@ class SoftletCellPlugin extends Plugin {
       },
       generationInfo() {
         return plugin.generationInfo();
+      },
+      jobs: {
+        list() {
+          return plugin.jobs ? plugin.jobs.list() : [];
+        },
+        foregroundSeconds() {
+          try {
+            const jobsMod = plugin.cellReq(path.join(plugin.cellDir, "src", "host", "jobs.js"));
+            return jobsMod.FOREGROUND_SECONDS || 60;
+          } catch {
+            return 60;
+          }
+        },
+        output(id) {
+          if (!plugin.jobs) return { id, text: "", bytes: 0, truncated: false };
+          try {
+            return plugin.jobs.output(id);
+          } catch (error) {
+            return { id, text: String((error && error.message) || error), bytes: 0, truncated: false };
+          }
+        },
+        stop(id) {
+          if (!plugin.jobs) return { ok: false, error: "没有任务服务" };
+          try {
+            const info = plugin.jobs.stop(id);
+            if (plugin.cell) plugin.cell.emit({ type: "jobs" });
+            return { ok: true, job: info };
+          } catch (error) {
+            return { ok: false, error: String((error && error.message) || error) };
+          }
+        },
+        clear() {
+          if (!plugin.jobs) return { ok: true, removed: 0 };
+          try {
+            const removed = plugin.jobs.clear();
+            if (plugin.cell) plugin.cell.emit({ type: "jobs" });
+            return { ok: true, removed };
+          } catch (error) {
+            return { ok: false, error: String((error && error.message) || error) };
+          }
+        },
+        subscribe(listener) {
+          const jobs = plugin.jobs;
+          if (!jobs || typeof jobs.on !== "function") return () => {};
+          const off = () => jobs.off("exit", listener);
+          jobs.on("exit", listener);
+          return off;
+        }
       },
       confirm(message) {
         try {
