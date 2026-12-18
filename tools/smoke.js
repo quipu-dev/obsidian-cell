@@ -208,7 +208,7 @@ async function main() {
     const tool = records.find((r) => r.type === "message/tool");
     check("回合运行并调用 read 工具", () => {
       assert(tool && tool.data.name === "read", "应当有 read 工具记录");
-      assert(String(tool.data.text).includes("obsidian-cell"), "read 输出应包含 README 内容");
+      assert(String(tool.data.text).includes("[README.md 行 1-"), "read 输出应包含 README 内容");
       assert.strictEqual(records.filter((r) => r.type === "message/assistant").pop().data.text, "完成：已读取文件");
       assert(records.some((r) => r.type === "turn/request" && Array.isArray(r.data.seqs) && r.data.seqs.length === 0));
       const call = records.find((r) => r.type === "tool/call");
