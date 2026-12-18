@@ -49,7 +49,7 @@ class Cell {
     const identity = readJson(path.join(this.cellDir, "agent.json"));
     const manifest = readJson(path.join(this.cellDir, "manifest.json"));
     this.env = {
-      name: typeof identity.name === "string" ? identity.name : "vault-cell",
+      name: typeof identity.name === "string" ? identity.name : "obsidian-cell",
       cellId: typeof identity.id === "string" ? identity.id : "",
       pluginId: typeof manifest.id === "string" ? manifest.id : path.basename(this.cellDir),
       cellDir: this.cellDir,

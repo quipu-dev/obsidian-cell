@@ -1,4 +1,4 @@
-# vault-cell —— Obsidian cell 插件
+# obsidian-cell —— Obsidian cell 插件
 
 一个文件夹就是一个细胞：它作为 Obsidian 插件运行，面板里对话，agent 通过工具改**自己的源码**，
 `apply` 校验（语法 + stage/shell 边界）并把新代码热替换进正在运行的插件。
