@@ -19,6 +19,7 @@ const TOOL_TITLES = {
 };
 
 const BLOCK_LABELS = {
+  system_prompt: "系统提示词",
   cell_identity: "细胞身份",
   project_instructions: "项目约定",
   tool_catalog: "工具目录",
@@ -140,6 +141,68 @@ function formatElapsed(value) {
 }
 
 /**
+ * 上下文块的过程行：标题跟 node 宿主的转录一致（X已装载 / X已更新 / X已结束），
+ * 系统提示词这一块本身就叫「系统提示词」。更新行带集合变化的摘要（新增 · 移除）。
+ */
+function contextRowOf(data, time) {
+  const block = typeof data.block === "string" ? data.block : "";
+  const mode = data.mode === "event" ? "event" : data.mode === "update" ? "update" : "load";
+  const label = BLOCK_LABELS[block] || "身份 / 约定 / 工具目录";
+  const title =
+    block === "system_prompt"
+      ? BLOCK_LABELS.system_prompt
+      : mode === "event"
+        ? `${label}已结束`
+        : mode === "update"
+          ? `${label}已更新`
+          : `${label}已装载`;
+  const summary = changeOf(data.change);
+  return {
+    kind: "context",
+    title,
+    mode,
+    ...(summary === "" ? {} : { summary }),
+    text: typeof data.text === "string" ? data.text : "",
+    ...(time === undefined ? {} : { time })
+  };
+}
+
+/** `data.change` 的折叠摘要：「新增 a、b · 移除 c」；没有变化时为空串。 */
+function changeOf(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return "";
+  const list = (entry) => (Array.isArray(entry) ? entry.filter((name) => typeof name === "string") : []);
+  const added = list(value.added);
+  const removed = list(value.removed);
+  return [added.length > 0 ? `新增 ${added.join("、")}` : "", removed.length > 0 ? `移除 ${removed.join("、")}` : ""]
+    .filter((part) => part !== "")
+    .join(" · ");
+}
+
+/**
+ * 上下文装载的投影：会话日志里最后一条 session/prompt 是冻住的系统提示词，
+ * 模型每轮先读到它，但它是会话级记录、不在任何回合里。合成最前面的
+ * system_prompt 上下文块，装载回合与历史才和模型读到的四块一致。
+ */
+function withSystemPrompt(records) {
+  let prompt;
+  for (const record of records) {
+    if (record.type === "session/prompt") prompt = record;
+  }
+  if (prompt === undefined) return records;
+  const text = dataOf(prompt).text;
+  if (typeof text !== "string" || text === "") return records;
+  return [
+    {
+      type: "message/context",
+      seq: typeof prompt.seq === "number" ? prompt.seq : 0,
+      ...(prompt.time === undefined ? {} : { time: prompt.time }),
+      data: { block: "system_prompt", mode: "load", text }
+    },
+    ...records
+  ];
+}
+
+/**
  * 把一条回合的记录投影成 pieces（按发生顺序）。
  * 返回值：{ kind: "row", row } | { kind: "answer", block } | { kind: "said", text, images? }
  */
@@ -212,20 +275,7 @@ function buildPieces(body, running, delivered) {
     }
 
     if (record.type === "message/context") {
-      const isUpdate = data.mode === "update";
-      const isEvent = data.mode === "event";
-      const block = typeof data.block === "string" ? data.block : "";
-      pieces.push({
-        kind: "row",
-        row: {
-          kind: "context",
-          title: isEvent ? (typeof data.title === "string" ? data.title : "事件") : isUpdate ? "上下文块已更新" : "上下文已装载",
-          mode: isEvent ? "event" : isUpdate ? "update" : "load",
-          summary: isEvent ? "" : isUpdate ? "同名块替换" : BLOCK_LABELS[block] || "身份 / 约定 / 工具目录",
-          text: data.text || "",
-          ...(time === undefined ? {} : { time })
-        }
-      });
+      pieces.push({ kind: "row", row: contextRowOf(data, time) });
       continue;
     }
 
@@ -267,11 +317,12 @@ function buildPieces(body, running, delivered) {
  * 单独形成 loadOnly 回合。
  */
 function groupTurns(records, running) {
+  const view = withSystemPrompt(records);
   const drafts = [];
   let current = { user: undefined, body: [] };
   const delivered = deliveredSteerSeqs(records);
 
-  for (const record of records) {
+  for (const record of view) {
     const data = dataOf(record);
     if (record.type === "message/user" && data.steer !== true) {
       drafts.push(current);

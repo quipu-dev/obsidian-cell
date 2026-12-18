@@ -74,7 +74,7 @@ class Cell {
       if (this.disposed || job.waited) return;
       const tail = this.jobs.readLog(job.id);
       const text = `<softlet:event kind="job">后台任务 ${job.id}（${job.label}）已结束：${job.status}${job.exitCode === null ? "" : ` exit=${job.exitCode}`}${job.signal ? ` signal=${job.signal}` : ""}\n${tail}</softlet:event>`;
-      this.appendNotice(text);
+      this.appendEvent("job", text);
     };
     this.jobs.on("exit", this.onJobExit);
 
@@ -114,6 +114,18 @@ class Cell {
     return record;
   }
 
+  /** 一次发生的事实（例如后台任务结束）：message/context 的 event 模式，不淘汰同名块。 */
+  appendEvent(block, text, extra = {}) {
+    const record = this.sessions.append(this.sessionId, "message/context", {
+      block,
+      text,
+      mode: "event",
+      ...extra
+    });
+    this.emit({ type: "record", record });
+    return record;
+  }
+
   // ---------- 初始化与上下文 ----------
 
   async init() {
@@ -139,7 +151,10 @@ class Cell {
         this.sessions.append(this.sessionId, "turn/interrupt", { turnId, reason });
       }
       if (reason) {
-        this.appendNotice(`上一回合因 ${reason === "reload" ? "热替换" : "崩溃"} 中断，现在继续。`);
+        this.appendNotice(
+          `上一回合因 ${reason === "reload" ? "热替换" : "崩溃"} 中断，现在继续。`,
+          reason === "reload" ? { silent: true } : {}
+        );
         const turnId = boundary.record.data.turnId;
         this.sessions.append(this.sessionId, "turn/resume", { turnId, mode: "auto", reason });
         setTimeout(() => {
@@ -160,8 +175,9 @@ class Cell {
     const held = new Map();
     for (const record of this.records()) {
       if (record.type !== "message/context") continue;
-      const name = record.data.block;
-      if (typeof name === "string" && name !== "") held.set(name, record.data);
+      const data = record.data || {};
+      const name = data.block;
+      if (typeof name === "string" && name !== "" && data.mode !== "event") held.set(name, data);
     }
     const appended = [];
     for (const block of blocks) {
@@ -169,12 +185,17 @@ class Cell {
       const previous = held.get(block.name);
       if (previous !== undefined && previous.digest === digest) continue;
       const mode = previous === undefined ? "load" : "update";
+      // 替换时把集合的变化写进正文开头（移除的条目在正文里看不见）。
+      const change = previous === undefined ? undefined : nameChange(previous.names, block.names);
+      const summary = summaryOf(change);
+      const body = summary === "" ? block.body : `${summary}\n${block.body}`;
       const record = this.sessions.append(this.sessionId, "message/context", {
         block: block.name,
-        text: renderBlock(block.name, block.body, mode),
+        text: renderBlock(block.name, body, mode),
         mode,
         digest,
-        ...(block.names === undefined ? {} : { names: block.names })
+        ...(block.names === undefined ? {} : { names: block.names }),
+        ...(change === undefined ? {} : { change })
       });
       appended.push(record);
     }
@@ -268,7 +289,9 @@ class Cell {
           data.steer === true ? `<softlet:interjection>\n${data.text}\n</softlet:interjection>` : data.text;
         messages.push({ role: "user", ...this.userContentOf(content, data.images) });
       } else if (record.type === "message/notice") {
-        messages.push({ role: "user", content: data.text.includes("<softlet:") ? data.text : `【运行时通知】${data.text}` });
+        // silent 只给读者看：热替换交接在工具边界续跑，不需要多一条 user 通知进模型。
+        if (data.silent === true) continue;
+        messages.push({ role: "user", content: data.text.includes("<softlet:") ? data.text : `（运行时通知）${data.text}` });
       } else if (record.type === "message/assistant") {
         messages.push({
           role: "assistant",
@@ -695,6 +718,26 @@ function lastTurnBoundary(records) {
     }
   }
   return null;
+}
+
+/** 一个块的 names 集合变了什么（新增 / 移除）；集合缺席或没变时 undefined。 */
+function nameChange(previous, current) {
+  if (!Array.isArray(previous) || !Array.isArray(current)) return undefined;
+  const before = new Set(previous);
+  const after = new Set(current);
+  const added = current.filter((name) => !before.has(name));
+  const removed = previous.filter((name) => !after.has(name));
+  if (added.length === 0 && removed.length === 0) return undefined;
+  return { added, removed };
+}
+
+/** 更新块正文开头的几行：工具目录里出现了什么、消失了什么。 */
+function summaryOf(change) {
+  if (change === undefined) return "";
+  const lines = [];
+  if (change.added.length > 0) lines.push(`- 新增：${change.added.join("、")}`);
+  if (change.removed.length > 0) lines.push(`- 移除：${change.removed.join("、")}（不要再调用它）`);
+  return lines.join("\n");
 }
 
 module.exports = { Cell };

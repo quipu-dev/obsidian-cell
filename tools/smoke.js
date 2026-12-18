@@ -161,6 +161,7 @@ async function main() {
     `${JSON.stringify({ defaultProvider: "stub", defaultModel: "stub-model", defaultThinkingLevel: "off" }, null, 2)}\n`
   );
   fs.writeFileSync(path.join(configDir, "credentials.env"), "SMOKE_API_KEY=smoke-test-key\n");
+  fs.writeFileSync(path.join(configDir, "AGENTS.md"), "# 机器级约定\n\n- 机器级规则。\n");
   process.env.SOFTLET_CONFIG_HOME = configDir;
   process.env.SOFTLET_CREDENTIALS = path.join(configDir, "credentials.env");
 
@@ -216,6 +217,32 @@ async function main() {
       assert(result && result.data.ok === true && result.data.toolCallId === "call_ls_1", "应当有 tool/result 记录");
       assert(records.some((r) => r.type === "usage" && r.data.total === 15), "应当有 usage 记录");
       assert(records.some((r) => r.type === "session/title"), "第一个回合应当写入会话标题");
+    });
+  }
+  {
+    const records = cell.records();
+    const blocks = records.filter((r) => r.type === "message/context");
+    check("上下文块：系统提示词冻结、三块带最新声明与标签、工具目录记 names", () => {
+      assert(
+        records.some((r) => r.type === "session/prompt" && r.data.text.includes("<context_blocks>") && r.data.text.includes("<rules>")),
+        "session/prompt 应冻结系统提示词"
+      );
+      const byName = new Map(blocks.map((r) => [r.data.block, r]));
+      assert.deepStrictEqual([...byName.keys()].sort(), ["cell_identity", "project_instructions", "tool_catalog"]);
+      for (const block of blocks) {
+        assert(block.data.mode === "load" && /^[0-9a-f]{64}$/.test(block.data.digest), `${block.data.block} 应有 load 与摘要`);
+        assert(
+          block.data.text.startsWith(`<softlet:${block.data.block}>\n以下是本会话的最新一份；`),
+          `${block.data.block} 正文应以最新声明开头`
+        );
+      }
+      const project = byName.get("project_instructions").data.text;
+      assert(project.includes('<softlet:machine path="') && project.includes("</softlet:machine>"), "机器级约定应包在 <softlet:machine> 里");
+      assert(project.includes('<softlet:cell path="') && project.includes("</softlet:cell>"), "本细胞约定应包在 <softlet:cell> 里");
+      const tools = byName.get("tool_catalog").data;
+      assert(tools.text.includes("工具由接口提供，调用方式见每个工具自己的描述。"), "工具目录应有固定开头");
+      assert(tools.text.includes("- ls：") && tools.text.includes("怎么用："), "工具目录应列出工具与使用规矩");
+      assert(Array.isArray(tools.names) && tools.names.includes("ls") && tools.names.includes("apply"), "工具目录应记下 names 集合");
     });
   }
   {
@@ -329,6 +356,43 @@ async function main() {
     });
   }
 
+  // ---- 2c. 后台任务结束：message/context 的 event（不是 notice） ----
+  {
+    const target = cell.sessionId;
+    jobs.start("printf smoke-job", { label: "smoke-job", sessionId: target });
+    await waitFor(
+      () => cell.records().some((r) => r.type === "message/context" && r.data.block === "job"),
+      8000,
+      "job event"
+    );
+    const records = cell.records();
+    const event = records.filter((r) => r.type === "message/context" && r.data.block === "job").pop();
+    check("后台任务结束写 message/context 事件", () => {
+      assert(event && event.data.mode === "event", "应为 mode=event 的 message/context");
+      assert(String(event.data.text).includes('<softlet:event kind="job">'), "正文应带 <softlet:event kind=\"job\">");
+      assert(!records.some((r) => r.type === "message/notice" && String(r.data.text).includes("smoke-job")), "不应再写 notice");
+    });
+  }
+
+  // ---- 2d. 工具目录块更新：替换时带 change 摘要与 names ----
+  cell.newSession();
+  {
+    cell.tools.prompts.push({ name: "browser-probe", snippet: "探测", guidelines: ["别乱用"] });
+    cell.ensureContext();
+    const update = cell
+      .records()
+      .filter((r) => r.type === "message/context" && r.data.block === "tool_catalog")
+      .pop();
+    check("上下文块更新：替换文本与 change 摘要", () => {
+      assert(update && update.data.mode === "update", "应追加一条 update 记录");
+      assert.deepStrictEqual(update.data.change, { added: ["browser-probe"], removed: [] });
+      assert(String(update.data.text).includes('<softlet:update kind="tool_catalog">'), "应包在 <softlet:update> 里");
+      assert(String(update.data.text).includes("- 新增：browser-probe"), "正文开头应写新增");
+      assert(Array.isArray(update.data.names) && update.data.names.includes("browser-probe"), "记录应带新 names");
+    });
+    cell.tools.prompts.pop();
+  }
+
   // ---- 3. 崩溃续跑：未闭合回合 ----
   cell.newSession();
   const crashSession = cell.sessionId;
@@ -403,6 +467,44 @@ async function main() {
   }
 
   cell2.dispose("smoke");
+
+  // ---- 5. 热替换续跑的 notice 只给读者（silent），不进模型 ----
+  {
+    const seed = new Cell(options);
+    await seed.ready;
+    seed.newSession();
+    const reloadSession = seed.sessionId;
+    seed.sessions.append(reloadSession, "session/prompt", { text: seed.systemPrompt });
+    seed.sessions.append(reloadSession, "message/user", { text: "热替换续跑测试" });
+    seed.sessions.append(reloadSession, "turn/start", { turnId: "turn_reload_1" });
+    seed.sessions.append(reloadSession, "turn/request", { turnId: "turn_reload_1", seqs: [] });
+    seed.sessions.append(reloadSession, "message/assistant", { text: "", toolCalls: [], model: "stub-model" });
+    seed.sessions.append(reloadSession, "turn/end", { turnId: "turn_reload_1", status: "interrupted", reason: "reload" });
+    seed.dispose("reload");
+
+    let sawNotice = false;
+    stub.state.handler = ({ body, replyText }) => {
+      if (allText(body.messages || []).includes("上一回合因")) sawNotice = true;
+      replyText("热替换续跑完成");
+    };
+    const cell3 = new Cell(options);
+    await cell3.ready;
+    await waitFor(
+      () => !cell3.running && cell3.records().some((r) => r.type === "turn/end" && r.data.status === "done" && r.data.turnId === "turn_reload_1"),
+      8000,
+      "reload resume done"
+    );
+    {
+      const records = cell3.records();
+      const notice = records.find((r) => r.type === "message/notice" && r.data.silent === true);
+      check("热替换续跑的 notice 是 silent，不进模型上下文", () => {
+        assert(!sawNotice, "模型请求里不应出现续跑通知");
+        assert(notice && String(notice.data.text).includes("热替换"), "应有 silent 的热替换消息");
+        assert(records.some((r) => r.type === "turn/resume" && r.data.reason === "reload"), "应自动续跑");
+      });
+    }
+    cell3.dispose("smoke");
+  }
   await stub.close();
   fs.rmSync(TMP_ROOT, { recursive: true, force: true });
   console.log(`smoke ok：${checks.length} 项检查通过`);

@@ -50,7 +50,7 @@
 | 面板 UI | 纯 DOM + Obsidian `MarkdownRenderer`，不引 React/打包 | 零构建；markdown 原生渲染；样式由 `ctx.loadCss` 注入 `<style>`（`tokens.css` 与各自区域的 css），改样式 apply 即生效 |
 | 模型请求 | Node `http`/`https` 手写 SSE，不用渲染进程 `fetch` | 渲染进程 fetch 会被 CORS preflight 挡掉（`app://obsidian.md`）；Node 请求无此限制 |
 | 模型配置 | 完全沿用 `<home>/.config/softlet` 三层解析；cell 的 `config.json` 可选完整 pin | 与主 cell 同一契约；密钥永不进 vault；machine default 选不到时 fail closed |
-| 提示词 | 系统提示词冻结成 `session/prompt`；身份/约定/工具目录各是一条 `message/context` 块（`data.block` + `mode load|update` + 正文 `digest` 判更新） | 上下文变更追加记录而非重写前缀；块名与 node 宿主细胞一致 |
+| 提示词 | 系统提示词冻结成 `session/prompt`；身份/约定/工具目录各是一条 `message/context` 块（`data.block` + `mode load|update|event` + 正文 `digest` 判更新，替换时带集合变化摘要）；系统提示词本身投影成最前面的 `system_prompt` 上下文块 | 上下文变更追加记录而非重写前缀；块名与 node 宿主细胞一致 |
 | 会话格式 | 与 node 宿主细胞同一个线格式（`@softlet/session` 的格式 id）：header 行 + `{type, seq, time, data}`；`sessions/<id>/session.jsonl` + `sessions/current` | 外部观测站（cellwright 的四视图会话检查器、指标与转录）读同一份文件，不再有第二个解析器；词表破坏性变更时铸新格式 id，旧会话不迁移 |
 | 多 cell | 一个 cell 一个插件目录；不共享内核、不做管理器/加载器；注册项一律带 pluginId 前缀 | 复制目录即复制个体；跨 cell 只经 vault 数据耦合（同 vault 复制需铸新 id 与新记忆目录） |
 | 分发 | 侧载：符号链接或复制目录到 `.obsidian/plugins/<id>/`；不进社区商店 | 商店升级会覆盖被自改过的源码，审核也不接受运行期改写并加载自身代码的形态 |
@@ -75,7 +75,7 @@
    快照并清空本目录 require 缓存 → require 新 `boot.js` → 建新 Cell → `await cell.ready`；
    失败：清掉半载入的新模块、恢复缓存快照、扔回错误，旧循环继续（追加 notice + `turn/resume`）。
    成功：更新 `appliedHash`、dispose 旧 Cell、快照新代、用新模块重挂所有打开的视图。
-4. 新 Cell `init` 看到最后一个边界是 `turn/end interrupted reload` → 追加 notice + `turn/resume`，
+4. 新 Cell `init` 看到最后一个边界是 `turn/end interrupted reload` → 追加 silent notice + `turn/resume`，
    重新进入模型请求；此时工具表与上下文块（`message/context:update`）都是新的。
 
 启动层 `main.js` 的摘要单独记录；`apply` 发现它变了会带 `bootChanged: true`，提示热替换只换 `src/`，
@@ -87,7 +87,7 @@
 
 - 最后边界是 `turn/start`/`turn/resume`（崩溃或插件卸载留下）→ 给未配对 tool call 补
   「结果未知」工具结果 → `turn/interrupt crash` → notice + `turn/resume` → 续跑；
-- 最后边界是 `turn/end interrupted reload|crash` → notice + `turn/resume` 续跑；
+- 最后边界是 `turn/end interrupted reload|crash` → notice（reload 带 `silent`，只给读者）+ `turn/resume` 续跑；
 - 其它（done / user 停止 / error）不自动续跑。
 
 停止（`stop()`）abort 当前请求，写 `turn/end interrupted user` + notice；停止或出错的回合可由
@@ -106,7 +106,7 @@ job id；尺寸上限与前台预算在同文件顶部常量。
   标出还没被任何请求读到的插话，界面标「插话 · 等待模型读到」。
 - **会话管理**：`session/title` 记录支持改名；`deleteSession(id)` 删除单个（删当前会话时切到别的或新建）；
   会话 tab 按标题或 id 搜索、行内「⋯」菜单（复制 id / 改名 / 二次确认删除，当前会话不能删）。
-- **转录按回合渲染**：`src/shell/turns.js` 把会话记录投影成回合（用户消息开一个回合；思考/工具/上下文/通知是过程行并聚成可折叠过程块；模型文本与读到的插话是气泡把过程区分隔开）；`transcript.js` 按稳定 key 与内容签名增量对账，折叠状态存 `sessionStorage`，运行中的回合用整秒计时；新内容只在读者停在底部时跟随。工具行展开用 `tool-view.js` 按语义分段。
+- **转录按回合渲染**：`src/shell/turns.js` 把会话记录投影成回合（用户消息开一个回合；思考/工具/上下文/通知是过程行并聚成可折叠过程块，`session/prompt` 投影成最前面的 `system_prompt` 块、装载回合因此是四块；模型文本与读到的插话是气泡把过程区分隔开）；`transcript.js` 按稳定 key 与内容签名增量对账，折叠状态存 `sessionStorage`，运行中的回合用整秒计时；新内容只在读者停在底部时跟随。工具行展开用 `tool-view.js` 按语义分段。
 - **用量底栏**：`src/shell/usage.js` 从 `usage` 记录折叠出上下文占用、缓存命中率与会话累计 token；底栏点击展开明细。
 - **任务 tab**：`jobs.js`（纯函数：标签/排序/时长/状态词）+ `jobs-pane.js`（名册、日志尾巴轮询、停止与清空）；数据来自 `ctx.jobs`（`main.js` 注入 `plugin.jobs`）。
 - **图片附件**：`src/host/attachments.js` 的 `AttachmentStore`（`<dataDir>/attachments/`，`sha256:<hex>` 内容寻址、不可变）；引用 `{id, mediaType, bytes, width, height, name?}` 写进 `message/user` 的 `data.images`；`buildMessages` 把它转成 parts 数组（纯文本路由收稳定占位文本）；界面支持粘贴/拖入并在气泡与插话里画缩略图。见 `catalog/attachments.md`。
@@ -142,8 +142,9 @@ job id；尺寸上限与前台预算在同文件顶部常量。
 - `cell-detach.js`：把 cell 复制成新 vault 的插件目录（保留同一身份、不带记忆），校验契约并确认文本里
   不再出现源路径，证明脱离源位置能活。
 - `smoke.js`：无 Obsidian 的离线冒烟（本地 stub `/chat/completions` 服务器 + 临时 cell 副本 + 环境变量
-  指向临时 `SOFTLET_CONFIG_HOME`）：真实回合调用 `ls` 工具、会话文件是 node 宿主格式、回合中插话送达、
-  崩溃未闭合回合续跑、停止后手动继续。
+  指向临时 `SOFTLET_CONFIG_HOME`）：真实回合调用 `ls` 工具、上下文块（最新声明、machine/cell 标签、
+  工具目录 names 与 change）、会话文件是 node 宿主格式、回合中插话送达、后台任务 event 记录、
+  崩溃未闭合回合续跑、停止后手动继续、热替换续跑 notice 为 silent。
 - `check-boundary.js`：单独的 stage/shell 边界检查（与 `apply` 同一份实现）。
 
 ## 3. stage 与 shell 二分

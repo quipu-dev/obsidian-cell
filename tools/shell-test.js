@@ -188,6 +188,74 @@ check("折叠标签：完成 · 时长 · 步数 · 工具", () => {
   assert(label.startsWith("已完成"), label);
 });
 
+check("上下文装载：session/prompt 投影为最前的系统提示词块（共四块）", () => {
+  const records = [
+    rec(1, "session/prompt", { text: "元规则" }),
+    rec(2, "message/context", { block: "cell_identity", mode: "load", text: "身份" }),
+    rec(3, "message/context", { block: "project_instructions", mode: "load", text: "约定" }),
+    rec(4, "message/context", { block: "tool_catalog", mode: "load", text: "工具" }),
+    rec(5, "message/user", { text: "嗨" })
+  ];
+  const list = turns.groupTurns(records, false);
+  assert.strictEqual(list[0].loadOnly, true, "装载回合仍只装载");
+  const rows = list[0].pieces.filter((piece) => piece.kind === "row").map((piece) => piece.row);
+  assert.deepStrictEqual(
+    rows.map((row) => row.title),
+    ["系统提示词", "细胞身份已装载", "项目约定已装载", "工具目录已装载"]
+  );
+  assert.strictEqual(rows[0].text, "元规则");
+  assert.strictEqual(rows[0].mode, "load");
+  assert.strictEqual(rows[0].summary, undefined);
+});
+
+check("上下文更新与事件：标题与集合变化摘要", () => {
+  const records = [
+    rec(1, "message/context", { block: "tool_catalog", mode: "update", text: "新目录", change: { added: ["browser"], removed: ["edit"] } }),
+    rec(2, "message/context", { block: "job", mode: "event", text: '<softlet:event kind="job">x</softlet:event>' })
+  ];
+  const list = turns.groupTurns(records, false);
+  const rows = list[0].pieces.filter((piece) => piece.kind === "row").map((piece) => piece.row);
+  assert.strictEqual(rows[0].title, "工具目录已更新");
+  assert.strictEqual(rows[0].summary, "新增 browser · 移除 edit");
+  assert.strictEqual(rows[1].title, "后台任务已结束");
+  assert.strictEqual(rows[1].summary, undefined);
+});
+
+check("转录渲染：装载回合头部写「上下文装载 · 4 块」", () => {
+  const wrap = new FakeNode("div");
+  const containerEl = new FakeNode("div");
+  wrap.appendChild(containerEl);
+  const transcript = createTranscript({
+    obsidian: { MarkdownRenderer: { render: (app, text, target) => { target.textContent = text; } } },
+    app: {},
+    component: {},
+    containerEl
+  });
+  const records = [
+    rec(1, "session/prompt", { text: "元规则" }),
+    rec(2, "message/context", { block: "cell_identity", mode: "load", text: "身份" }),
+    rec(3, "message/context", { block: "project_instructions", mode: "load", text: "约定" }),
+    rec(4, "message/context", { block: "tool_catalog", mode: "load", text: "工具" })
+  ];
+  transcript.render({
+    env: { name: "test" },
+    sessionId: "s4",
+    running: false,
+    records,
+    sessions: [],
+    canContinue: false,
+    profile: {},
+    tools: []
+  });
+  const process = containerEl.children.find((node) => node.className.includes("sc-process"));
+  assert(process, "应渲染出装载回合的过程块");
+  const head = process.children[0];
+  assert(head.className.includes("sc-turn-head"), `过程块第一个子节点应为头部：${head.className}`);
+  assert(head.textContent.includes("上下文装载"), `头部应写上下文装载：${head.textContent}`);
+  assert(head.textContent.includes("4 块"), `头部应数到四块：${head.textContent}`);
+  transcript.unmount();
+});
+
 check("插话：读到的是气泡边界，未读到附在答案之后", () => {
   const records = [
     rec(1, "message/user", { text: "开始" }),
