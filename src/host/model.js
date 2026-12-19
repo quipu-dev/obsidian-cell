@@ -63,13 +63,37 @@ function randomId(prefix) {
   return `${prefix}_${crypto.randomBytes(8).toString("hex")}`;
 }
 
-function wireMessages(system, messages) {
+/**
+ * 历史思考回传：V4 系模型（含未列出的 id）要求每条 assistant 消息都带
+ * `reasoning_content`，没有思考时给空串；旧系（deepseek-chat / reasoner / v1–v3）
+ * 只回传最后一条 user 之后的思考（同一回合的工具循环）。判定与
+ * `@ai-sdk/deepseek` 的 assistantHistory 同一份规则。
+ */
+const LEGACY_DEEPSEEK = /(^|[\/.])deepseek-(?:chat|reasoner|v[1-3](?:\.\d+)?)(?=[-\/:.]|$)/;
+
+function keepsAssistantHistory(model) {
+  return typeof model !== "string" || model === "" || !LEGACY_DEEPSEEK.test(model);
+}
+
+function wireMessages(system, messages, model) {
   const out = [{ role: "system", content: system }];
-  for (const message of messages) {
+  const fullHistory = keepsAssistantHistory(model);
+  let lastUser = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i].role === "user") {
+      lastUser = i;
+      break;
+    }
+  }
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index];
     if (message.role === "user") {
       out.push({ role: "user", content: message.content });
     } else if (message.role === "assistant") {
       const wire = { role: "assistant", content: message.content || "" };
+      const reasoning = typeof message.reasoning === "string" ? message.reasoning : "";
+      if (fullHistory) wire.reasoning_content = reasoning;
+      else if (index > lastUser && reasoning !== "") wire.reasoning_content = reasoning;
       if (Array.isArray(message.toolCalls) && message.toolCalls.length > 0) {
         wire.tool_calls = message.toolCalls.map((call) => ({
           id: call.id,
@@ -77,7 +101,6 @@ function wireMessages(system, messages) {
           function: { name: call.name, arguments: JSON.stringify(call.arguments ?? {}) }
         }));
       }
-      // reasoning 只留在日志和界面里：DeepSeek 约定上一轮的 CoT 不送回上下文。
       out.push(wire);
     } else if (message.role === "tool") {
       out.push({ role: "tool", tool_call_id: message.toolCallId, content: message.content });
@@ -98,7 +121,7 @@ async function streamChat(options) {
   const { profile, apiKey, sessionId, system, messages, tools, signal, onDelta } = options;
   const body = {
     model: profile.model,
-    messages: wireMessages(system, messages),
+    messages: wireMessages(system, messages, profile.model),
     stream: true,
     stream_options: { include_usage: true }
   };

@@ -280,6 +280,7 @@ class Cell {
   buildMessages() {
     const records = this.records();
     const messages = [];
+    const model = this.resolution && this.resolution.profile ? this.resolution.profile.model : undefined;
     for (const record of records) {
       const data = record.data || {};
       if (record.type === "message/context") {
@@ -293,9 +294,15 @@ class Cell {
         if (data.silent === true) continue;
         messages.push({ role: "user", content: data.text.includes("<softlet:") ? data.text : `（运行时通知）${data.text}` });
       } else if (record.type === "message/assistant") {
+        // 历史思考回传：同模型产生的 reasoning 随消息带走，跨模型的丢弃（别的模型的 CoT 不可复用）。
+        const reasoning = typeof data.reasoning === "string" ? data.reasoning : "";
+        const recorded = typeof data.model === "string" ? data.model : "";
+        const foreign =
+          reasoning !== "" && typeof model === "string" && model !== "" && recorded !== "" && recorded !== model;
         messages.push({
           role: "assistant",
           content: data.text || "",
+          ...(reasoning !== "" && !foreign ? { reasoning } : {}),
           ...(Array.isArray(data.toolCalls) && data.toolCalls.length > 0 ? { toolCalls: data.toolCalls } : {})
         });
       } else if (record.type === "message/tool") {

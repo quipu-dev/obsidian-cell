@@ -9,6 +9,7 @@ description: 模型配置与设置：机器目录 / 机器默认 / cell 完整 p
 - 服务目录：`<home>/.config/softlet/models.json` 的 `providers.*` —— `baseURL`、`apiKeyEnv`、可选 `sessionHeader`、`models`（`id` / `name` / `reasoning` / `inputModalities` / `contextWindow` / `maxOutputTokens`）；不含密钥。
 - 密钥：按 profile 的 `apiKeyEnv` 取，同名环境变量优先，然后 `credentials.env`（`SOFTLET_CREDENTIALS` 覆盖文件，`SOFTLET_CONFIG_HOME` 覆盖配置目录）；只有官方端点没写 `apiKeyEnv` 时用 `DEEPSEEK_API_KEY`。
 - 请求参数：`sessionHeader` 把会话 id 放进该请求头；`inputModalities` 不含 `image` 时 `Cell.visionEnabled()` 为 false（附件收稳定占位文本）；`reasoning` / `reasoningEffort` / `temperature` / `maxOutputTokens` 随 profile 写进请求体。
+- 历史思考回传：投影（`Cell.buildMessages`）把 `message/assistant.reasoning` 带进 assistant 消息（记录的 `model` 与当前模型不同则丢弃）；`wireMessages` 把它写成 `reasoning_content` —— V4 系（含未列出的 id）每条 assistant 都带，没有思考时空串；旧系（`deepseek-chat` / `deepseek-reasoner` / v1–v3）只带最后一条 user 之后的思考（ADR-YNP3AJWQ）。
 - 设置 tab：候选来自 `catalogForUi`；可写本 cell 完整 pin（`writeCellModelPin`）、删 pin 恢复跟随（`clearCellModelPin`）、写机器默认（`writeMachineSettings`）；保存后 `Cell.refreshConfig()` 重读并通知界面。写回是原子写（临时文件 + rename）。
 - 显示：最近一次 `usage` 与声明的 `contextWindow`（未声明就不给占用率）。
 

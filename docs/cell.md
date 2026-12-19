@@ -111,6 +111,7 @@
 - 插话：`message/user` 带 `steer: true`；模型下一次请求前以 `<softlet:interjection>` 送达；`turn/request.seqs` 是「这句话被读到」的凭据。
 - 停止是暂停：`turn/end {status:"interrupted", reason:"user"}`；「继续」写 `turn/resume {mode:"manual"}` 续跑同一回合。崩溃/卸载留下的未闭合回合在下次 `init` 被补 `turn/interrupt {reason:"crash"}`（未配对的工具调用补一条「结果未知」的工具结果）并 `turn/resume auto`；热替换交接（`reason:"reload"`）同样续跑，notice 带 `silent`。
 - 没有被任何 `turn/request` 带走的插话留在记录里（`viewModel.pendingSteerSeqs`），界面标「本轮未读到」。
+- 历史 `message/assistant.reasoning` 随请求回传：同模型产生的作为 `reasoning_content` 发出，跨模型的丢弃（ADR-YNP3AJWQ）；模型规则见 [`catalog/models.md`](../catalog/models.md)。
 
 ## 工具与边界
 

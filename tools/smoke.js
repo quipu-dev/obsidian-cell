@@ -357,6 +357,83 @@ async function main() {
     });
   }
 
+  // ---- 2b3. 历史思考记录随请求回传（reasoning_content） ----
+  cell.newSession();
+  {
+    let sawReasoning = false;
+    stub.state.handler = ({ body, send, replyText, res }) => {
+      const messages = body.messages || [];
+      if (lastRole(messages) === "tool") {
+        const assistant = messages.filter((message) => message.role === "assistant").pop() || {};
+        sawReasoning = assistant.reasoning_content === "上一轮思考";
+        replyText(sawReasoning ? "看到思考" : "没看到思考");
+        return;
+      }
+      // 第一趟：先流一段思考，再发工具调用；同一回合的第二趟请求要把它带回。
+      send({ choices: [{ index: 0, delta: { reasoning_content: "上一轮思考" } }] });
+      send({
+        choices: [{
+          index: 0,
+          delta: {
+            tool_calls: [{ index: 0, id: "call_reason_1", type: "function", function: { name: "read", arguments: JSON.stringify({ path: "README.md" }) } }]
+          }
+        }]
+      });
+      send({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } });
+      res.write("data: [DONE]\n\n");
+      res.end();
+    };
+    await cell.sendUser("思考回传测试");
+    await waitFor(() => !cell.running && cell.records().some((r) => r.type === "turn/end" && r.data.status === "done"), 8000, "reasoning turn done");
+    let sawAcrossTurn = false;
+    stub.state.handler = ({ body, replyText }) => {
+      const messages = body.messages || [];
+      sawAcrossTurn = messages.some((message) => message.role === "assistant" && message.reasoning_content === "上一轮思考");
+      replyText(sawAcrossTurn ? "跨回合也看到思考" : "跨回合没看到思考");
+    };
+    await cell.sendUser("再问一句");
+    await waitFor(
+      () => !cell.running && cell.records().filter((r) => r.type === "turn/end" && r.data.status === "done").length >= 2,
+      8000,
+      "reasoning turn 2 done"
+    );
+    const records = cell.records();
+    check("历史思考记录作为 reasoning_content 回传", () => {
+      assert(records.some((r) => r.type === "message/assistant" && r.data.reasoning === "上一轮思考"), "日志应保存 reasoning");
+      assert(sawReasoning, "同一回合的工具循环请求应带回 reasoning_content");
+      assert(sawAcrossTurn, "下一回合的请求应带回历史 reasoning_content");
+      assert.strictEqual(records.filter((r) => r.type === "message/assistant").pop().data.text, "跨回合也看到思考");
+    });
+  }
+  {
+    const { wireMessages } = require(path.join(cellDir, "src", "host", "model.js"));
+    const history = [
+      { role: "user", content: "u1" },
+      { role: "assistant", content: "a1", reasoning: "r1" },
+      { role: "user", content: "u2" },
+      { role: "assistant", content: "a2", reasoning: "r2" }
+    ];
+    check("reasoning_content 的模型规则：V4 每条都带，旧系只带最后一条 user 之后", () => {
+      const v4 = wireMessages("SYS", history, "deepseek-v4.1-flash").filter((m) => m.role === "assistant");
+      assert.strictEqual(v4[0].reasoning_content, "r1");
+      assert.strictEqual(v4[1].reasoning_content, "r2");
+      const empty = wireMessages("SYS", [{ role: "user", content: "u1" }, { role: "assistant", content: "a1" }], "deepseek-v4-pro");
+      assert.strictEqual(empty.filter((m) => m.role === "assistant")[0].reasoning_content, "");
+      const legacy = wireMessages("SYS", history, "deepseek-chat").filter((m) => m.role === "assistant");
+      assert.strictEqual(legacy[0].reasoning_content, undefined);
+      assert.strictEqual(legacy[1].reasoning_content, "r2");
+    });
+  }
+  cell.newSession();
+  {
+    cell.sessions.append(cell.sessionId, "message/assistant", { text: "旧回答", reasoning: "别的模型的思考", model: "other-model" });
+    const messages = cell.buildMessages();
+    check("跨模型 reasoning 不回传", () => {
+      const assistant = messages.find((m) => m.role === "assistant");
+      assert(assistant && assistant.reasoning === undefined, "别的模型产生的 reasoning 应丢弃");
+    });
+  }
+
   // ---- 2c. 后台任务结束：message/context 的 event（不是 notice） ----
   {
     const target = cell.sessionId;
